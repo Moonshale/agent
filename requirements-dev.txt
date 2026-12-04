@@ -1,0 +1,12 @@
+# ---- 开发工具（已安装到 .venv）----
+ipykernel>=7.0
+pytest>=8.0
+pytest-cov>=7.0
+ruff>=0.17
+python-dotenv>=1.0
+
+# ---- agent 框架：按需取消注释后再 pip install -r requirements-dev.txt ----
+# langgraph>=1.0
+# langchain>=1.0
+# langchain-openai
+# crewai>=0.100

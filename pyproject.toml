@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-dev"
+version = "0.1.0"
+description = "Agent 开发工作区"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# 按需安装，例如：pip install -e ".[langgraph]"
+langchain = ["langchain>=1.0", "langchain-openai"]
+langgraph = ["langgraph>=1.0"]
+crewai = ["crewai>=0.100"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PT", "RUF"]
+# 中文注释/文档字符串里允许全角标点，避免 RUF002 误报
+allowed-confusables = ["，", "。", "：", "；", "（", "）", "、", "！", "？", "「", "」"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# -------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra -q"
