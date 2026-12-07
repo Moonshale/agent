@@ -1,0 +1,101 @@
+﻿category,index,title,kind,source,chars,path
+01_中国古典诗文,1,诗经,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%AF%97%E7%BB%8F/shijing.json,41416,01_中国古典诗文\01_诗经.txt
+01_中国古典诗文,2,楚辞,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E6%A5%9A%E8%BE%9E/chuci.json,34363,01_中国古典诗文\02_楚辞.txt
+01_中国古典诗文,3,全唐诗（卷一）,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E5%85%A8%E5%94%90%E8%AF%97/poet.tang.0.json,70744,01_中国古典诗文\03_全唐诗（卷一）.txt
+01_中国古典诗文,4,宋词（卷一）,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E5%AE%8B%E8%AF%8D/ci.song.0.json,91486,01_中国古典诗文\04_宋词（卷一）.txt
+01_中国古典诗文,5,纳兰性德诗集,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E7%BA%B3%E5%85%B0%E6%80%A7%E5%BE%B7/%E7%BA%B3%E5%85%B0%E6%80%A7%E5%BE%B7%E8%AF%97%E9%9B%86.json,18915,01_中国古典诗文\05_纳兰性德诗集.txt
+01_中国古典诗文,6,幽梦影,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E5%B9%BD%E6%A2%A6%E5%BD%B1/youmengying.json,10950,01_中国古典诗文\06_幽梦影.txt
+01_中国古典诗文,7,唐诗三百首,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%92%99%E5%AD%A6/tangshisanbaishou.json,28074,01_中国古典诗文\07_唐诗三百首.txt
+01_中国古典诗文,8,千家诗,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%92%99%E5%AD%A6/qianjiashi.json,12282,01_中国古典诗文\08_千家诗.txt
+01_中国古典诗文,9,声律启蒙,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%92%99%E5%AD%A6/shenglvqimeng.json,8612,01_中国古典诗文\09_声律启蒙.txt
+01_中国古典诗文,10,古文观止,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%92%99%E5%AD%A6/guwenguanzhi.json,143844,01_中国古典诗文\10_古文观止.txt
+02_中国文化典籍,1,论语,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E8%AE%BA%E8%AF%AD/lunyu.json,22073,02_中国文化典籍\01_论语.txt
+02_中国文化典籍,2,大学,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E5%9B%9B%E4%B9%A6%E4%BA%94%E7%BB%8F/daxue.json,2227,02_中国文化典籍\02_大学.txt
+02_中国文化典籍,3,孟子,,https://raw.githubusercontent.com/chinese-poetry/chinese-poetry/master/%E5%9B%9B%E4%B9%A6%E4%BA%94%E7%BB%8F/mengzi.json,45620,02_中国文化典籍\03_孟子.txt
+02_中国文化典籍,4,道德经,,https://zh.wikipedia.org/wiki/%E9%81%93%E5%BE%B7%E7%BB%8F,13505,02_中国文化典籍\04_道德经.txt
+02_中国文化典籍,5,庄子,,https://zh.wikipedia.org/wiki/%E5%BA%84%E5%AD%90,7434,02_中国文化典籍\05_庄子.txt
+02_中国文化典籍,6,荀子,,https://zh.wikipedia.org/wiki/%E8%8D%80%E5%AD%90,15310,02_中国文化典籍\06_荀子.txt
+02_中国文化典籍,7,韩非子,,https://zh.wikipedia.org/wiki/%E9%9F%A9%E9%9D%9E%E5%AD%90,8394,02_中国文化典籍\07_韩非子.txt
+02_中国文化典籍,8,孙子兵法,,https://zh.wikipedia.org/wiki/%E5%AD%99%E5%AD%90%E5%85%B5%E6%B3%95,5670,02_中国文化典籍\08_孙子兵法.txt
+02_中国文化典籍,9,墨子,,https://zh.wikipedia.org/wiki/%E5%A2%A8%E5%AD%90,4786,02_中国文化典籍\09_墨子.txt
+02_中国文化典籍,10,左传,,https://zh.wikipedia.org/wiki/%E5%B7%A6%E4%BC%A0,5184,02_中国文化典籍\10_左传.txt
+03_世界文学名著,1,Emma,,https://www.gutenberg.org/ebooks/ (NLTK mirror) austen-emma.txt,887070,03_世界文学名著\01_Emma.txt
+03_世界文学名著,2,Persuasion,,https://www.gutenberg.org/ebooks/ (NLTK mirror) austen-persuasion.txt,466288,03_世界文学名著\02_Persuasion.txt
+03_世界文学名著,3,Moby Dick,,https://www.gutenberg.org/ebooks/ (NLTK mirror) melville-moby_dick.txt,1242986,03_世界文学名著\03_Moby_Dick.txt
+03_世界文学名著,4,Paradise Lost,,https://www.gutenberg.org/ebooks/ (NLTK mirror) milton-paradise.txt,468219,03_世界文学名著\04_Paradise_Lost.txt
+03_世界文学名著,5,Hamlet,,https://www.gutenberg.org/ebooks/ (NLTK mirror) shakespeare-hamlet.txt,162880,03_世界文学名著\05_Hamlet.txt
+03_世界文学名著,6,Macbeth,,https://www.gutenberg.org/ebooks/ (NLTK mirror) shakespeare-macbeth.txt,100350,03_世界文学名著\06_Macbeth.txt
+03_世界文学名著,7,Julius Caesar,,https://www.gutenberg.org/ebooks/ (NLTK mirror) shakespeare-caesar.txt,112305,03_世界文学名著\07_Julius_Caesar.txt
+03_世界文学名著,8,Alice in Wonderland,,https://www.gutenberg.org/ebooks/ (NLTK mirror) carroll-alice.txt,144394,03_世界文学名著\08_Alice_in_Wonderland.txt
+03_世界文学名著,9,Leaves of Grass,,https://www.gutenberg.org/ebooks/ (NLTK mirror) whitman-leaves.txt,711213,03_世界文学名著\09_Leaves_of_Grass.txt
+03_世界文学名著,10,Songs of Innocence,,https://www.gutenberg.org/ebooks/ (NLTK mirror) blake-poems.txt,38150,03_世界文学名著\10_Songs_of_Innocence.txt
+04_计算机技术文档,1,JavaScript Guide,,https://developer.mozilla.org/files/en-us/web/javascript/guide/index.md,11743,04_计算机技术文档\01_JavaScript_指南.txt
+04_计算机技术文档,2,Array,,https://developer.mozilla.org/files/en-us/web/javascript/reference/global_objects/array/index.md,50108,04_计算机技术文档\02_JavaScript_Array.txt
+04_计算机技术文档,3,"""HTML: HyperText Markup Language""",,https://developer.mozilla.org/files/en-us/web/html/index.md,9237,04_计算机技术文档\03_HTML_参考.txt
+04_计算机技术文档,4,"""CSS: Cascading Style Sheets""",,https://developer.mozilla.org/files/en-us/web/css/index.md,8049,04_计算机技术文档\04_CSS_参考.txt
+04_计算机技术文档,5,"""HTTP: Hypertext Transfer Protocol""",,https://developer.mozilla.org/files/en-us/web/http/index.md,13506,04_计算机技术文档\05_HTTP_概述.txt
+04_计算机技术文档,6,Fetch API,,https://developer.mozilla.org/files/en-us/web/api/fetch_api/index.md,3780,04_计算机技术文档\06_Fetch_API.txt
+04_计算机技术文档,7,Accessibility,,https://developer.mozilla.org/files/en-us/web/accessibility/index.md,8296,04_计算机技术文档\07_无障碍访问.txt
+04_计算机技术文档,8,Web performance,,https://developer.mozilla.org/files/en-us/web/performance/index.md,24400,04_计算机技术文档\08_Web_性能.txt
+04_计算机技术文档,9,Security,,https://developer.mozilla.org/files/en-us/web/security/index.md,9337,04_计算机技术文档\09_Web_安全.txt
+04_计算机技术文档,10,Progressive web apps,,https://developer.mozilla.org/files/en-us/web/progressive_web_apps/index.md,9343,04_计算机技术文档\10_渐进式_Web_应用.txt
+05_网络协议标准,1,RFC 791 IPv4,,https://www.rfc-editor.org/rfc/rfc791.txt,94887,05_网络协议标准\01_RFC_791_IPv4.txt
+05_网络协议标准,2,RFC 793 TCP,,https://www.rfc-editor.org/rfc/rfc793.txt,172705,05_网络协议标准\02_RFC_793_TCP.txt
+05_网络协议标准,3,RFC 1035 DNS,,https://www.rfc-editor.org/rfc/rfc1035.txt,122546,05_网络协议标准\03_RFC_1035_DNS.txt
+05_网络协议标准,4,RFC 2616 HTTP/1.1,,https://www.rfc-editor.org/rfc/rfc2616.txt,422270,05_网络协议标准\04_RFC_2616_HTTP_1.1.txt
+05_网络协议标准,5,RFC 5321 SMTP,,https://www.rfc-editor.org/rfc/rfc5321.txt,225920,05_网络协议标准\05_RFC_5321_SMTP.txt
+05_网络协议标准,6,RFC 6455 WebSocket,,https://www.rfc-editor.org/rfc/rfc6455.txt,162058,05_网络协议标准\06_RFC_6455_WebSocket.txt
+05_网络协议标准,7,RFC 7519 JWT,,https://www.rfc-editor.org/rfc/rfc7519.txt,63030,05_网络协议标准\07_RFC_7519_JWT.txt
+05_网络协议标准,8,RFC 8259 JSON,,https://www.rfc-editor.org/rfc/rfc8259.txt,28351,05_网络协议标准\08_RFC_8259_JSON.txt
+05_网络协议标准,9,RFC 8446 TLS 1.3,,https://www.rfc-editor.org/rfc/rfc8446.txt,337727,05_网络协议标准\09_RFC_8446_TLS_1.3.txt
+05_网络协议标准,10,RFC 9110 HTTP Semantics,,https://www.rfc-editor.org/rfc/rfc9110.txt,502906,05_网络协议标准\10_RFC_9110_HTTP_Semantics.txt
+06_医学健康,1,糖尿病,,https://www.who.int/news-room/fact-sheets/detail/diabetes,8475,06_医学健康\01_糖尿病.txt
+06_医学健康,2,高血压,,https://www.who.int/news-room/fact-sheets/detail/hypertension,9047,06_医学健康\02_高血压.txt
+06_医学健康,3,肥胖与超重,,https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight,13947,06_医学健康\03_肥胖与超重.txt
+06_医学健康,4,心血管疾病,,https://www.who.int/news-room/fact-sheets/detail/cardiovascular-diseases-(cvds),9941,06_医学健康\04_心血管疾病.txt
+06_医学健康,5,癌症,,https://www.who.int/news-room/fact-sheets/detail/cancer,13007,06_医学健康\05_癌症.txt
+06_医学健康,6,精神障碍,,https://www.who.int/news-room/fact-sheets/detail/mental-disorders,11511,06_医学健康\06_精神障碍.txt
+06_医学健康,7,结核病,,https://www.who.int/news-room/fact-sheets/detail/tuberculosis,10901,06_医学健康\07_结核病.txt
+06_医学健康,8,艾滋病毒/艾滋病,,https://www.who.int/news-room/fact-sheets/detail/hiv-aids,9382,06_医学健康\08_艾滋病毒_艾滋病.txt
+06_医学健康,9,疟疾,,https://www.who.int/news-room/fact-sheets/detail/malaria,12968,06_医学健康\09_疟疾.txt
+06_医学健康,10,丙型肝炎,,https://www.who.int/news-room/fact-sheets/detail/hepatitis-c,12114,06_医学健康\10_丙型肝炎.txt
+07_人工智能论文,1,GPT-4 Technical Report,,https://arxiv.org/abs/2303.08774,115777,07_人工智能论文\01_GPT-4_Technical_Report.txt
+07_人工智能论文,2,LLaMA,,https://arxiv.org/abs/2302.13971,90258,07_人工智能论文\02_LLaMA.txt
+07_人工智能论文,3,Llama 2,,https://arxiv.org/abs/2307.09288,262994,07_人工智能论文\03_Llama_2.txt
+07_人工智能论文,4,Mistral 7B,,https://arxiv.org/abs/2310.06825,25127,07_人工智能论文\04_Mistral_7B.txt
+07_人工智能论文,5,QLoRA,,https://arxiv.org/abs/2305.14314,89897,07_人工智能论文\05_QLoRA.txt
+07_人工智能论文,6,Segment Anything,,https://arxiv.org/abs/2304.02643,164604,07_人工智能论文\06_Segment_Anything.txt
+07_人工智能论文,7,FlashAttention-2,,https://arxiv.org/abs/2307.08691,44755,07_人工智能论文\07_FlashAttention-2.txt
+07_人工智能论文,8,Gemini,,https://arxiv.org/abs/2312.11805,222004,07_人工智能论文\08_Gemini.txt
+07_人工智能论文,9,Llama 3,,https://arxiv.org/abs/2407.21783,362963,07_人工智能论文\09_Llama_3.txt
+07_人工智能论文,10,Phi-3,,https://arxiv.org/abs/2404.14219,57394,07_人工智能论文\10_Phi-3.txt
+08_历史人文,1,唐朝,,https://zh.wikipedia.org/wiki/%E5%94%90%E6%9C%9D,35860,08_历史人文\01_唐朝.txt
+08_历史人文,2,罗马帝国,,https://zh.wikipedia.org/wiki/%E7%BD%97%E9%A9%AC%E5%B8%9D%E5%9B%BD,22400,08_历史人文\02_罗马帝国.txt
+08_历史人文,3,文艺复兴,,https://zh.wikipedia.org/wiki/%E6%96%87%E8%89%BA%E5%A4%8D%E5%85%B4,12129,08_历史人文\03_文艺复兴.txt
+08_历史人文,4,工业革命,,https://zh.wikipedia.org/wiki/%E5%B7%A5%E4%B8%9A%E9%9D%A9%E5%91%BD,6635,08_历史人文\04_工业革命.txt
+08_历史人文,5,第二次世界大战,,https://zh.wikipedia.org/wiki/%E7%AC%AC%E4%BA%8C%E6%AC%A1%E4%B8%96%E7%95%8C%E5%A4%A7%E6%88%98,28032,08_历史人文\05_第二次世界大战.txt
+08_历史人文,6,丝绸之路,,https://zh.wikipedia.org/wiki/%E4%B8%9D%E7%BB%B8%E4%B9%8B%E8%B7%AF,11184,08_历史人文\06_丝绸之路.txt
+08_历史人文,7,蒙古帝国,,https://zh.wikipedia.org/wiki/%E8%92%99%E5%8F%A4%E5%B8%9D%E5%9B%BD,78101,08_历史人文\07_蒙古帝国.txt
+08_历史人文,8,法国大革命,,https://zh.wikipedia.org/wiki/%E6%B3%95%E5%9B%BD%E5%A4%A7%E9%9D%A9%E5%91%BD,25762,08_历史人文\08_法国大革命.txt
+08_历史人文,9,冷战,,https://zh.wikipedia.org/wiki/%E5%86%B7%E6%88%98,28873,08_历史人文\09_冷战.txt
+08_历史人文,10,印刷术,,https://zh.wikipedia.org/wiki/%E5%8D%B0%E5%88%B7%E6%9C%AF,5221,08_历史人文\10_印刷术.txt
+09_经济金融,1,通货膨胀,,https://zh.wikipedia.org/wiki/%E9%80%9A%E8%B4%A7%E8%86%A8%E8%83%80,9190,09_经济金融\01_通货膨胀.txt
+09_经济金融,2,国内生产总值,,https://zh.wikipedia.org/wiki/%E5%9B%BD%E5%86%85%E7%94%9F%E4%BA%A7%E6%80%BB%E5%80%BC,2814,09_经济金融\02_国内生产总值.txt
+09_经济金融,3,货币政策,,https://zh.wikipedia.org/wiki/%E8%B4%A7%E5%B8%81%E6%94%BF%E7%AD%96,4048,09_经济金融\03_货币政策.txt
+09_经济金融,4,股票市场,,https://zh.wikipedia.org/wiki/%E8%82%A1%E7%A5%A8%E5%B8%82%E5%9C%BA,2301,09_经济金融\04_股票市场.txt
+09_经济金融,5,关税,,https://zh.wikipedia.org/wiki/%E5%85%B3%E7%A8%8E,2774,09_经济金融\05_关税.txt
+09_经济金融,6,比特币,,https://zh.wikipedia.org/wiki/%E6%AF%94%E7%89%B9%E5%B8%81,9715,09_经济金融\06_比特币.txt
+09_经济金融,7,中央银行,,https://zh.wikipedia.org/wiki/%E4%B8%AD%E5%A4%AE%E9%93%B6%E8%A1%8C,2790,09_经济金融\07_中央银行.txt
+09_经济金融,8,失业,,https://zh.wikipedia.org/wiki/%E5%A4%B1%E4%B8%9A,4057,09_经济金融\08_失业.txt
+09_经济金融,9,国际贸易,,https://zh.wikipedia.org/wiki/%E5%9B%BD%E9%99%85%E8%B4%B8%E6%98%93,12320,09_经济金融\09_国际贸易.txt
+09_经济金融,10,经济增长,,https://zh.wikipedia.org/wiki/%E7%BB%8F%E6%B5%8E%E5%A2%9E%E9%95%BF,2406,09_经济金融\10_经济增长.txt
+10_法律法规,1,中华人民共和国民法典,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E6%B0%91%E6%B3%95%E5%85%B8,115568,10_法律法规\01_中华人民共和国民法典.txt
+10_法律法规,2,中华人民共和国宪法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E5%AE%AA%E6%B3%95,19124,10_法律法规\02_中华人民共和国宪法.txt
+10_法律法规,3,中华人民共和国劳动法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E5%8A%B3%E5%8A%A8%E6%B3%95,9317,10_法律法规\03_中华人民共和国劳动法.txt
+10_法律法规,4,中华人民共和国劳动合同法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E5%8A%B3%E5%8A%A8%E5%90%88%E5%90%8C%E6%B3%95,12519,10_法律法规\04_中华人民共和国劳动合同法.txt
+10_法律法规,5,中华人民共和国公司法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E5%85%AC%E5%8F%B8%E6%B3%95,33596,10_法律法规\05_中华人民共和国公司法.txt
+10_法律法规,6,中华人民共和国消费者权益保护法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E6%B6%88%E8%B4%B9%E8%80%85%E6%9D%83%E7%9B%8A%E4%BF%9D%E6%8A%A4%E6%B3%95,8543,10_法律法规\06_中华人民共和国消费者权益保护法.txt
+10_法律法规,7,中华人民共和国网络安全法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E7%BD%91%E7%BB%9C%E5%AE%89%E5%85%A8%E6%B3%95,11447,10_法律法规\07_中华人民共和国网络安全法.txt
+10_法律法规,8,中华人民共和国数据安全法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E6%95%B0%E6%8D%AE%E5%AE%89%E5%85%A8%E6%B3%95,5995,10_法律法规\08_中华人民共和国数据安全法.txt
+10_法律法规,9,中华人民共和国个人信息保护法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E4%B8%AA%E4%BA%BA%E4%BF%A1%E6%81%AF%E4%BF%9D%E6%8A%A4%E6%B3%95,9950,10_法律法规\09_中华人民共和国个人信息保护法.txt
+10_法律法规,10,中华人民共和国著作权法,,https://zh.wikisource.org/wiki/%E4%B8%AD%E5%8D%8E%E4%BA%BA%E6%B0%91%E5%85%B1%E5%92%8C%E5%9B%BD%E8%91%97%E4%BD%9C%E6%9D%83%E6%B3%95,12030,10_法律法规\10_中华人民共和国著作权法.txt

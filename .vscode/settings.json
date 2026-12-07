@@ -33,6 +33,12 @@
   // ---- Jupyter ----
   "jupyter.askForKernelRestart": false,
 
+  // ---- 终端环境变量：让控制台中文不乱码、模型下载走镜像 ----
+  "terminal.integrated.env.windows": {
+    "PYTHONUTF8": "1",
+    "HF_ENDPOINT": "https://hf-mirror.com"
+  },
+
   // ---- 隐藏干扰 ----
   "files.exclude": {
     "**/__pycache__": true,
