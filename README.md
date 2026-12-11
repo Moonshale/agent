@@ -21,12 +21,23 @@ code .
 agent-dev/
 ├── .venv/                 # 虚拟环境（不提交）
 ├── .vscode/               # 编辑器配置：解释器 / Ruff / pytest / 调试
-├── src/agent_dev/         # 项目代码
+├── app/                   # FastAPI 应用包
+│   ├── main.py            # create_app、lifespan、/health
+│   ├── core/              # 配置 / JWT / 异常
+│   ├── api/               # deps + v1 路由（chat / conversations / files）
+│   ├── models/            # SQLAlchemy ORM
+│   ├── schemas/           # Pydantic 契约
+│   ├── services/          # 编排、检索、PDF；rag/ 为原 RAG 实现
+│   ├── tools/             # 工具注册（search_docs）
+│   └── db/                # engine/session + alembic 迁移
 ├── tests/                 # pytest 测试
+├── scripts/               # 运维/入口脚本（gradio_app.py 等）
+├── examples/              # 独立示例
 ├── notebooks/             # Jupyter 实验
 ├── .env.example           # 环境变量模板（复制成 .env 使用）
 ├── pyproject.toml         # 项目元数据 + Ruff / pytest 配置
-├── requirements-dev.txt   # 开发依赖
+├── alembic.ini            # 数据库迁移配置
+├── Dockerfile
 └── .editorconfig
 ```
 
@@ -34,24 +45,43 @@ agent-dev/
 
 | 目的 | 命令 |
 |---|---|
+| 启动 API | `uvicorn app.main:app --reload`（文档 `/docs`，探活 `/health`） |
+| 启动问答页 | `python scripts\gradio_app.py` |
 | 跑测试 | `pytest` |
-| 跑测试（带覆盖率） | `pytest --cov=agent_dev --cov-report=term-missing` |
+| 跑测试（带覆盖率） | `pytest --cov=app --cov-report=term-missing` |
 | 检查代码 | `ruff check .` |
 | 自动修复 | `ruff check . --fix` |
 | 格式化 | `ruff format .` |
-| 查看已装包 | `pip list` |
+| 数据库迁移 | `alembic revision --autogenerate -m "msg"` / `alembic upgrade head` |
 
 VS Code 里：保存时自动格式化 + 自动整理 import；左侧「测试」面板可点击运行。
 
-## 安装 agent 框架
-
-框架没有预装，按需选一个（可共存）：
+## FastAPI 服务
 
 ```powershell
-pip install -e ".[langgraph]"                  # LangGraph + LangChain 核心
-pip install -e ".[langchain]"                  # LangChain + OpenAI 接入
+pip install -e ".[rag,gradio,dev]"
+uvicorn app.main:app --reload
+```
+
+- 会话/消息存 PostgreSQL，默认 `postgresql+psycopg://postgres:postgres@127.0.0.1:5432/qa_agent`
+  （启动时会自动建表；正式环境改用 alembic 迁移）
+- 知识库分块与向量存同一库的 `rag_chunks` 表（pgvector），检索走 `app/services/rag/pg_search.py`
+- 接口：
+  - `POST /api/v1/chat` 提问（不传 `conversation_id` 则自动建会话）
+  - `GET/POST /api/v1/conversations`，`GET/DELETE /api/v1/conversations/{id}`
+  - `POST /api/v1/files/upload`（pdf/txt/md）
+- 当前未启用登录，`app/api/deps.py` 的 `get_current_user` 为认证预留位。
+
+## agent 框架
+
+对话（`app/services/agent.py`）已改用 LangChain 实现：提示词用
+`ChatPromptTemplate`，调用用 LCEL 链（`prompt | ChatOpenAI | StrOutputParser`），
+`langchain` / `langchain-openai` 已列入基础依赖，安装项目时自动装上。
+如需其他框架可再额外安装：
+
+```powershell
+pip install -e ".[langgraph]"                  # LangGraph
 pip install -e ".[crewai]"                     # CrewAI
-pip install langchain-openai langchain-deepseek # 具体模型接入
 ```
 
 ## 配置密钥
@@ -105,26 +135,45 @@ python examples\quickstart_chroma.py
    `TypeError: Pooling.__init__() missing 1 required positional argument`。
    已在 `models/bge-small-zh-v1.5/1_Pooling/config.json` 里按新格式写好（`{"embedding_dimension": 512, "pooling_mode": "mean"}`）。
 
-## RAG 入库：语料分块 → 向量化 → Chroma
+## RAG 入库：语料分块 → 向量化 → PostgreSQL / Chroma
 
-代码在 `src/agent_dev/rag/`，两套分块实现并存，写入不同集合，便于对比：
+代码在 `app/services/rag/`，两套分块实现并存，便于对比：
 
 | 版本 | 分块实现 | 入口 | 集合 |
 |---|---|---|---|
-| 自写版 | `chunker.py`（段落→句子→硬切→装箱） | `python -m agent_dev.rag.ingest` | `rag_corpus` |
-| 库版 | `chunker_lib.py`（`RecursiveCharacterTextSplitter`） | `python -m agent_dev.rag.ingest_lib` | `rag_corpus_lib` |
+| 自写版 | `chunker.py`（段落→句子→硬切→装箱） | `python -m app.services.rag.ingest_pg` | `rag_corpus` |
+| 库版 | `chunker_lib.py`（`RecursiveCharacterTextSplitter`） | `python -m app.services.rag.ingest_lib` | `rag_corpus_lib` |
+
+### PostgreSQL + pgvector（默认，API 检索走这里）
+
+分块结果写入 `qa_agent` 库的 `rag_chunks` 表（一行一块，`embedding vector(512)` + HNSW 余弦索引），
+按批向量化、按批 upsert，重复执行不会产生重复数据：
 
 ```powershell
 # 试跑 3 篇
-python -m agent_dev.rag.ingest     --limit 3 --reset
-python -m agent_dev.rag.ingest_lib --limit 3 --reset
+python -m app.services.rag.ingest_pg --limit 3 --reset
 
-# 全量（100 篇，约 1.8 万块，CPU 约 20 分钟）
-python -m agent_dev.rag.ingest --reset
+# 某个类别（--reset 只清该类别）
+python -m app.services.rag.ingest_pg --category 04_法律法规 --reset
+
+# 全量重建（100 篇，约 1.8 万块，CPU 耗时视机器而定）
+python -m app.services.rag.ingest_pg --reset
+
+# 检索（向量 + BM25 双路召回）
+python -m app.services.rag.pg_search "诉讼时效是多久" --top-k 5
+python -m app.services.rag.pg_search "诉讼时效是多久" --vector-only
+```
+
+### Chroma（保留用于对比）
+
+```powershell
+# 全量（100 篇，约 1.8 万块，CPU 耗时视机器而定）
+python -m app.services.rag.ingest --reset
+python -m app.services.rag.ingest_lib --reset
 
 # 检索（两个集合都能查）
-python -m agent_dev.rag.search "离家在外思念故乡的诗" --top-k 3
-python -m agent_dev.rag.search "离家在外思念故乡的诗" --collection rag_corpus_lib
+python -m app.services.rag.search "离家在外思念故乡的诗" --top-k 3
+python -m app.services.rag.search "离家在外思念故乡的诗" --collection rag_corpus_lib
 ```
 
 分块参数：`chunk_size=500`（最终块长度上限，含重叠）、`overlap=80`、`min_chunk=60`，均可用 `--chunk-size/--overlap` 覆盖。
@@ -136,4 +185,5 @@ python -m agent_dev.rag.search "离家在外思念故乡的诗" --collection rag
 
 - [ ] 在 `notebooks/` 建一个 `hello.ipynb`，选 `.venv` 内核试跑
 - [ ] 装框架，写第一个 `create_agent` / `StateGraph`
+- [ ] 接入 JWT 登录，按用户隔离会话
 - [ ] `git init` 已有仓库后提交初始版本

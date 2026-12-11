@@ -2,12 +2,12 @@
 
 import sys
 
-import agent_dev
+import app
 
 
 def test_package_importable() -> None:
     """包能被正常导入，且版本号与 pyproject.toml 一致。"""
-    assert agent_dev.__version__ == "0.1.0"
+    assert app.__version__ == "0.1.0"
 
 
 def test_python_version() -> None:

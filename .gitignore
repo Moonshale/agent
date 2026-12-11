@@ -36,11 +36,13 @@ secrets.json
 data/raw/
 data/chroma/
 data/bm25/
+data/uploads/
 models/
 .cache/
 outputs/
 logs/
 *.log
+qa_agent_test.db
 
 # ---- 编辑器 / 系统 ----
 .vscode/*
