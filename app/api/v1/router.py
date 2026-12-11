@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import chat, chat_get, chat_ws, conversations, files
+from app.api.v1 import chat, chat_get, chat_ws, conversations, files, settings
 
 router = APIRouter()
 router.include_router(chat.router, tags=["chat"])
@@ -10,3 +10,4 @@ router.include_router(chat_get.router, tags=["chat"])
 router.include_router(chat_ws.router, tags=["chat"])
 router.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 router.include_router(files.router, prefix="/files", tags=["files"])
+router.include_router(settings.router, tags=["settings"])

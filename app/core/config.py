@@ -40,11 +40,14 @@ class Settings(BaseSettings):
 
     # 检索
     retrieval_top_k: int = 5
-    max_context_messages: int = 10
     # 知识库“命中”判定：向量分低于 min_vector_score 会被检索层丢弃，
     # 这里再补一道向量 / BM25 分门槛，避免无关块被当成命中而跳过联网搜索
     retrieval_min_vector_score: float = 0.6
     retrieval_min_bm25_score: float = 25.0
+
+    # 会话记忆的默认值；设置页面保存后会覆盖这里的默认值
+    memory_window_messages: int = 10
+    memory_max_tokens: int = 2000
 
     # Agent 编排：知识库优先，未命中时联网搜索，最多循环轮数
     agent_max_loops: int = 5

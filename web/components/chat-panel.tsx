@@ -5,21 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import type { Message, Source, Transport } from "@/lib/api";
-
-const TRANSPORT_OPTIONS: { value: Transport; hint: string }[] = [
-  { value: "post", hint: "POST + fetch 读取 SSE" },
-  { value: "get", hint: "GET + EventSource 读取 SSE" },
-  { value: "ws", hint: "WebSocket 长连接推送" },
-];
+import type { Message, Source } from "@/lib/api";
 
 interface ChatPanelProps {
   title: string;
   messages: Message[];
   sending: boolean;
   loading: boolean;
-  transport: Transport;
-  onTransportChange: (transport: Transport) => void;
   onSend: (text: string) => void;
   onStop: () => void;
 }
@@ -29,8 +21,6 @@ export function ChatPanel({
   messages,
   sending,
   loading,
-  transport,
-  onTransportChange,
   onSend,
   onStop,
 }: ChatPanelProps) {
@@ -45,28 +35,6 @@ export function ChatPanel({
     <section className="flex h-full min-w-0 flex-1 flex-col bg-white">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-        <div
-          role="group"
-          aria-label="传输方式"
-          className="flex shrink-0 items-center rounded-lg border border-line p-0.5 text-xs"
-        >
-          {TRANSPORT_OPTIONS.map(({ value, hint }) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => onTransportChange(value)}
-              aria-pressed={transport === value}
-              title={hint}
-              className={`rounded px-2 py-0.5 uppercase transition-colors ${
-                transport === value
-                  ? "bg-foreground text-white"
-                  : "text-muted hover:text-foreground"
-              }`}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
       </header>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto">

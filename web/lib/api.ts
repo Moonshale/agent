@@ -34,6 +34,15 @@ export interface ConversationDetail extends Conversation {
   messages: Message[];
 }
 
+/** 会话记忆模式，与后端 MemoryMode 一致。 */
+export type MemoryMode = "window" | "token" | "summary" | "summary_buffer";
+
+export interface AppSettings {
+  memory_mode: MemoryMode;
+  memory_window_messages: number;
+  memory_max_tokens: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -66,6 +75,12 @@ export const api = {
     }),
   deleteConversation: (id: number) =>
     request<void>(`/api/v1/conversations/${id}`, { method: "DELETE" }),
+  getSettings: () => request<AppSettings>("/api/v1/settings"),
+  updateSettings: (settings: AppSettings) =>
+    request<AppSettings>("/api/v1/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
 };
 
 export interface StreamHandlers {

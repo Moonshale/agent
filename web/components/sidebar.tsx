@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { Conversation } from "@/lib/api";
@@ -13,6 +13,7 @@ interface SidebarProps {
   onCreate: () => void;
   onRename: (id: number, title: string) => void;
   onDelete: (id: number) => void;
+  onOpenSettings: () => void;
 }
 
 export function Sidebar({
@@ -23,6 +24,7 @@ export function Sidebar({
   onCreate,
   onRename,
   onDelete,
+  onOpenSettings,
 }: SidebarProps) {
   return (
     <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-line bg-subtle">
@@ -60,6 +62,17 @@ export function Sidebar({
           </ul>
         )}
       </nav>
+
+      <div className="border-t border-line p-2">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#4b5563] transition-colors hover:bg-white/70"
+        >
+          <Settings size={16} />
+          设置
+        </button>
+      </div>
     </aside>
   );
 }

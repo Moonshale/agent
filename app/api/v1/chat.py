@@ -6,24 +6,21 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
 
 from app.api.deps import DbSession
-from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.schemas.chat import ChatRequest, ChatResponse, SourceItem
 from app.services.agent import answer_question
 from app.services.chat_stream import STREAM_HEADERS, stream_events
+from app.services.memory import build_history
 
 router = APIRouter()
 
 
 def _prepare(payload: ChatRequest, db: DbSession) -> tuple[int, str, list[dict[str, str]]]:
-    """新建/校验会话、取历史、落用户消息，返回 (会话 id, 标题, 历史消息)。"""
-    settings = get_settings()
-
+    """新建/校验会话、按记忆模式取历史、落用户消息，返回 (会话 id, 标题, 历史消息)。"""
     if payload.conversation_id is None:
         conversation = Conversation(title=payload.message[:30])
         db.add(conversation)
@@ -37,14 +34,8 @@ def _prepare(payload: ChatRequest, db: DbSession) -> tuple[int, str, list[dict[s
     conversation_id = conversation.id
     title = conversation.title
 
-    # 先取历史（不含本轮问题），供多轮上下文使用
-    rows = db.scalars(
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.id.desc())
-        .limit(settings.max_context_messages)
-    ).all()
-    history = [{"role": message.role, "content": message.content} for message in reversed(rows)]
+    # 先取历史（不含本轮问题），再按设置里的记忆模式裁剪/压缩
+    history = build_history(db, conversation_id)
 
     db.add(Message(conversation_id=conversation_id, role="user", content=payload.message))
     conversation.updated_at = datetime.now(UTC)

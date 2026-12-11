@@ -69,6 +69,7 @@ uvicorn app.main:app --reload
 - 接口：
   - `POST /api/v1/chat` 提问（不传 `conversation_id` 则自动建会话）
   - `GET/POST /api/v1/conversations`，`GET/DELETE /api/v1/conversations/{id}`
+  - `GET/PUT /api/v1/settings` 读取/更新会话记忆模式
   - `POST /api/v1/files/upload`（pdf/txt/md）
 - 当前未启用登录，`app/api/deps.py` 的 `get_current_user` 为认证预留位。
 
@@ -96,12 +97,28 @@ agent（模型决策） ──调用工具──> tools（search_docs / get_weat
   知识库来源标注原分类，联网来源标为「联网搜索」，天气来源标为「天气 API」
 - 联网搜索用**博查 Web Search API**（`BOCHA_API_KEY`），结果条数由 `WEB_SEARCH_MAX_RESULTS` 控制
 - 实时天气用**和风天气 QWeather**（`QWEATHER_API_KEY` + `QWEATHER_API_HOST`）：城市名先经
-  `/geo/v2/city/lookup` 换成经纬度，再查 `/weather/v1/current/{lat}/{lon}`（请求头
+  Open-Meteo 地理编码（免 key）换成经纬度，再查 `/weather/v1/current/{lat}/{lon}`（请求头
   `X-QW-Api-Key`，API Host 是账号专属域名），来源标为「天气 API」
 - 新增工具只需在 `app/tools/` 定义并加入 `TOOLS` 列表，模型即可自主调用
 
 流式接口仍是 `stream_answer`，通过 LangGraph 的 `stream_mode=["values", "messages"]`
 只透出 `agent` / `finalize` 节点的正文 token，工具调用参数和中间决策不会发给前端。
+
+## 会话记忆设置
+
+前端左下角「设置」入口打开设置面板，可切换会话记忆模式，配置存在后端
+`app_settings` 表（单用户应用，固定一行），接口为 `GET/PUT /api/v1/settings`。
+每次提问时 `app/services/memory.py` 按模式把历史整理成模型上下文：
+
+| 模式 | 行为 |
+| --- | --- |
+| `window` 滑动窗口 | 只保留最近 `MEMORY_WINDOW_MESSAGES` 条 |
+| `token` Token 截断 | 从最新往前累加，超过 `MEMORY_MAX_TOKENS` 即停止（按字符数粗略估算） |
+| `summary` 摘要 | 全部历史压缩成一段摘要，不再带原始消息 |
+| `summary_buffer` 摘要 + 窗口 | 最近 N 条保留原文，更早的压缩成摘要 |
+
+摘要结果落在 `conversation_memories` 表，按 `upto_message_id` 增量更新，不会每轮重算
+整段对话；摘要调用失败时自动退化为只带最近窗口，问答不受影响。
 
 如需其他框架可再额外安装：
 

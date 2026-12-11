@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ChatPanel } from "@/components/chat-panel";
+import { SettingsDialog } from "@/components/settings-dialog";
 import { Sidebar } from "@/components/sidebar";
 import {
   api,
@@ -15,15 +16,28 @@ import {
 import { streamChatGet } from "@/lib/api-sse";
 import { streamChatWs } from "@/lib/api-ws";
 
+const TRANSPORT_STORAGE_KEY = "agent.transport";
+
+function readStoredTransport(): Transport {
+  if (typeof window === "undefined") return "post";
+  const value = window.localStorage.getItem(TRANSPORT_STORAGE_KEY);
+  return value === "get" || value === "ws" ? value : "post";
+}
+
 export default function Home() {
   const queryClient = useQueryClient();
   const [activeId, setActiveId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [transport, setTransport] = useState<Transport>("post");
+  const [transport, setTransport] = useState<Transport>(readStoredTransport);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
   const selectionRef = useRef(0);
+
+  useEffect(() => {
+    window.localStorage.setItem(TRANSPORT_STORAGE_KEY, transport);
+  }, [transport]);
 
   const conversationsQuery = useQuery({
     queryKey: ["conversations"],
@@ -219,16 +233,21 @@ export default function Home() {
         onCreate={() => createMutation.mutate()}
         onRename={(id, title) => renameMutation.mutate({ id, title })}
         onDelete={(id) => deleteMutation.mutate(id)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
       <ChatPanel
         title={activeTitle}
         messages={messages}
         sending={sending}
         loading={loading}
-        transport={transport}
-        onTransportChange={setTransport}
         onSend={send}
         onStop={stopStreaming}
+      />
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        transport={transport}
+        onTransportChange={setTransport}
       />
     </div>
   );

@@ -37,7 +37,7 @@ data/raw/
 data/chroma/
 data/bm25/
 data/uploads/
-models/
+/models/
 .cache/
 outputs/
 logs/
