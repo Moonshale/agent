@@ -41,6 +41,22 @@ class Settings(BaseSettings):
     # 检索
     retrieval_top_k: int = 5
     max_context_messages: int = 10
+    # 知识库“命中”判定：向量分低于 min_vector_score 会被检索层丢弃，
+    # 这里再补一道向量 / BM25 分门槛，避免无关块被当成命中而跳过联网搜索
+    retrieval_min_vector_score: float = 0.6
+    retrieval_min_bm25_score: float = 25.0
+
+    # Agent 编排：知识库优先，未命中时联网搜索，最多循环轮数
+    agent_max_loops: int = 5
+    web_search_max_results: int = 5
+
+    # 网络搜索：博查（Bocha）Web Search API
+    bocha_api_key: SecretStr = SecretStr("")
+    bocha_base_url: str = "https://api.bocha.cn"
+
+    # 天气：和风天气（QWeather），API Host 在控制台「设置」中查看
+    qweather_api_key: SecretStr = SecretStr("")
+    qweather_api_host: str = ""
 
     # 上传
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"

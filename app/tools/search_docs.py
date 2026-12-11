@@ -15,5 +15,9 @@ def search_docs(
     top_k: int = 5,
     category: str | None = None,
 ) -> list[dict[str, Any]]:
-    """询问法律问题时在知识库中检索与问题相关的文档片段。"""
+    """在本地知识库中检索与问题相关的资料片段。
+
+    涉及业务资料、政策法规、企业内部文档等具体事实时优先使用；
+    返回空列表表示知识库没有匹配，可改用 web_search 联网搜索。
+    """
     return search_documents(query, top_k=top_k, category=category)

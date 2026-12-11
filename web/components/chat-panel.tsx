@@ -143,22 +143,37 @@ function Sources({ sources }: { sources: Source[] | null }) {
   if (!sources || sources.length === 0) return null;
 
   return (
-    <details className="mt-3 rounded-lg border border-line">
+    <details className="mt-3 min-w-0 overflow-hidden rounded-lg border border-line">
       <summary className="cursor-pointer select-none px-3 py-2 text-xs text-muted">
         参考来源 · {sources.length}
       </summary>
       <ul className="space-y-3 border-t border-line px-3 py-3">
-        {sources.map((source) => (
-          <li key={`${source.rank}-${source.chunk}`} className="text-xs leading-5">
-            <div className="font-medium">
-              [{source.rank}] {source.title}
-            </div>
-            <div className="text-muted">
-              {source.category} · 块 {source.chunk}
-            </div>
-            <p className="mt-1 line-clamp-3 text-muted">{source.text}</p>
-          </li>
-        ))}
+        {sources.map((source) => {
+          const isWeb = /^https?:\/\//.test(source.chunk);
+          return (
+            <li key={`${source.rank}-${source.chunk}`} className="min-w-0 text-xs leading-5">
+              <div className="break-words font-medium">
+                [{source.rank}] {source.title}
+              </div>
+              {isWeb ? (
+                <a
+                  href={source.chunk}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={source.chunk}
+                  className="block truncate text-muted hover:text-foreground hover:underline"
+                >
+                  {source.category} · {source.chunk}
+                </a>
+              ) : (
+                <div className="break-all text-muted">
+                  {source.category} · 块 {source.chunk}
+                </div>
+              )}
+              <p className="mt-1 line-clamp-3 break-words text-muted">{source.text}</p>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );

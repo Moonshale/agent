@@ -18,13 +18,14 @@ dependencies = [
     "openai>=1.0",
     "langchain>=1.0",
     "langchain-openai>=1.0",
+    "langgraph>=1.0",
+    "httpx>=0.27",
     "pyjwt>=2.8",
     "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]
 # 按需安装，例如：pip install -e ".[rag,gradio]" / ".[dev]"
-langgraph = ["langgraph>=1.0"]
 crewai = ["crewai>=0.100"]
 rag = [
     "chromadb>=1.0",

@@ -28,7 +28,7 @@ agent-dev/
 │   ├── models/            # SQLAlchemy ORM
 │   ├── schemas/           # Pydantic 契约
 │   ├── services/          # 编排、检索、PDF；rag/ 为原 RAG 实现
-│   ├── tools/             # 工具注册（search_docs）
+│   ├── tools/             # 工具：search_docs（知识库）、web_search（联网）
 │   └── db/                # engine/session + alembic 迁移
 ├── tests/                 # pytest 测试
 ├── scripts/               # 运维/入口脚本（gradio_app.py 等）
@@ -72,15 +72,40 @@ uvicorn app.main:app --reload
   - `POST /api/v1/files/upload`（pdf/txt/md）
 - 当前未启用登录，`app/api/deps.py` 的 `get_current_user` 为认证预留位。
 
-## agent 框架
+## agent 编排
 
-对话（`app/services/agent.py`）已改用 LangChain 实现：提示词用
-`ChatPromptTemplate`，调用用 LCEL 链（`prompt | ChatOpenAI | StrOutputParser`），
-`langchain` / `langchain-openai` 已列入基础依赖，安装项目时自动装上。
+对话入口在 `app/services/agent.py`，用 **LangGraph** 实现 ReAct 循环
+（`langgraph`、`langchain`、`langchain-openai` 均已列入基础依赖）：
+
+```
+agent（模型决策） ──调用工具──> tools（search_docs / get_weather / web_search） ──> agent
+        │直接回答 / 达到轮数上限
+        v
+      END / finalize（不带工具，兜底作答）
+```
+
+- **模型自主决定是否用工具**：常识、写作、推理类问题直接回答；事实类问题（法规、
+  业务制度、文档内容等）由模型先调用 `search_docs`，提示词要求「不要凭记忆回答
+  知识库里可能有的内容」
+- **知识库优先，联网兜底**：`search_docs` 内部按阈值过滤（向量分
+  ≥ `RETRIEVAL_MIN_VECTOR_SCORE` 或 BM25 分 ≥ `RETRIEVAL_MIN_BM25_SCORE`），
+  无匹配时工具返回提示，模型再决定改用 `web_search` 或基于通用知识作答
+- **最多 5 轮**：`AGENT_MAX_LOOPS` 控制模型决策轮数，达到上限仍在调工具时进入
+  `finalize`，不再提供工具、强制基于已有信息作答
+- 工具结果以 `ToolMessage` 回填，来源按「知识库优先、其次外部工具」写进 `sources`；
+  知识库来源标注原分类，联网来源标为「联网搜索」，天气来源标为「天气 API」
+- 联网搜索用**博查 Web Search API**（`BOCHA_API_KEY`），结果条数由 `WEB_SEARCH_MAX_RESULTS` 控制
+- 实时天气用**和风天气 QWeather**（`QWEATHER_API_KEY` + `QWEATHER_API_HOST`）：城市名先经
+  `/geo/v2/city/lookup` 换成经纬度，再查 `/weather/v1/current/{lat}/{lon}`（请求头
+  `X-QW-Api-Key`，API Host 是账号专属域名），来源标为「天气 API」
+- 新增工具只需在 `app/tools/` 定义并加入 `TOOLS` 列表，模型即可自主调用
+
+流式接口仍是 `stream_answer`，通过 LangGraph 的 `stream_mode=["values", "messages"]`
+只透出 `agent` / `finalize` 节点的正文 token，工具调用参数和中间决策不会发给前端。
+
 如需其他框架可再额外安装：
 
 ```powershell
-pip install -e ".[langgraph]"                  # LangGraph
 pip install -e ".[crewai]"                     # CrewAI
 ```
 
