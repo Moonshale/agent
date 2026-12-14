@@ -20,6 +20,7 @@ from app.services.rag.bm25_store import load_index
 from app.services.rag.embedder import Embedder
 from app.services.rag.pg_store import DEFAULT_COLLECTION, PgCollection
 from app.services.rag.pg_store import search as pg_vector_search
+from app.services.rag.rerank import rerank_hits
 from app.services.rag.search import _rrf_fuse
 
 _EMBEDDER: Embedder | None = None
@@ -61,8 +62,14 @@ def hybrid_search_pg(
     collection_name: str | None = None,
     rrf_k: int = 60,
     min_vector_score: float = 0.55,
+    rerank: bool = True,
+    rerank_candidates: int = 8,
 ) -> list[dict[str, Any]]:
-    """向量 + BM25 双路召回，各取 ``candidate_k`` 条后用 RRF 融合。"""
+    """向量 + BM25 双路召回，各取 ``candidate_k`` 条后用 RRF 融合，可选精排。
+
+    ``rerank`` 为真时对融合后的前 ``rerank_candidates`` 条做交叉编码器重打分，
+    再截 ``top_k``。精排只改排序，不放松向量/BM25 的阈值过滤口径。
+    """
     collection = collection_name or DEFAULT_COLLECTION
 
     vector_hits = [
@@ -83,9 +90,12 @@ def hybrid_search_pg(
     )
 
     fused = _rrf_fuse([vector_hits, bm25_hits], rrf_k=rrf_k)
-    for rank, hit in enumerate(fused[:top_k], 1):
+    if rerank:
+        fused = rerank_hits(text, fused, limit=rerank_candidates)
+    result = fused[:top_k]
+    for rank, hit in enumerate(result, 1):
         hit["rank"] = rank
-    return fused[:top_k]
+    return result
 
 
 def _format_score(hit: dict[str, Any], *, hybrid: bool) -> str:
@@ -97,6 +107,8 @@ def _format_score(hit: dict[str, Any], *, hybrid: bool) -> str:
         parts.append(f"v={float(hit['vector_score']):.4f}")
     if hit.get("bm25_score") is not None:
         parts.append(f"b={float(hit['bm25_score']):.2f}")
+    if hit.get("rerank_score") is not None:
+        parts.append(f"r={float(hit['rerank_score']):.3f}")
     if parts:
         text += f"（{' '.join(parts)}）"
     return text
@@ -111,6 +123,8 @@ def main() -> None:
     parser.add_argument("--candidate-k", type=int, default=20, help="每路召回候选数")
     parser.add_argument("--min-score", type=float, default=0.55)
     parser.add_argument("--vector-only", action="store_true", help="只走向量检索")
+    parser.add_argument("--no-rerank", action="store_true", help="关闭交叉编码器精排")
+    parser.add_argument("--rerank-candidates", type=int, default=8, help="送精排的候选数")
     parser.add_argument("--max-chars", type=int, default=500)
     args = parser.parse_args()
 
@@ -123,6 +137,8 @@ def main() -> None:
             category=args.category,
             collection_name=args.collection,
             min_vector_score=args.min_score,
+            rerank=not args.no_rerank,
+            rerank_candidates=args.rerank_candidates,
         )
     else:
         hits = search(

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.config import get_settings
+
 
 def search_documents(
     text: str,
@@ -19,9 +21,12 @@ def search_documents(
     """向量 + BM25 双路召回，返回带 rank/title/category/chunk/text 的片段列表。"""
     from app.services.rag.pg_search import hybrid_search_pg
 
+    settings = get_settings()
     return hybrid_search_pg(
         text,
         top_k=top_k,
         category=category,
         collection_name=collection_name,
+        rerank=settings.retrieval_rerank_enabled,
+        rerank_candidates=settings.retrieval_rerank_candidates,
     )

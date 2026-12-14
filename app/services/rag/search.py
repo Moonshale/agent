@@ -16,6 +16,7 @@ from typing import Any
 from app.services.rag.bm25_store import load_index
 from app.services.rag.config import CollectionConfig
 from app.services.rag.embedder import Embedder
+from app.services.rag.rerank import rerank_hits
 from app.services.rag.store import get_client, get_collection, query
 
 _EMBEDDER: Embedder | None = None
@@ -119,8 +120,10 @@ def hybrid_search(
     collection_name: str | None = None,
     rrf_k: int = 60,
     min_vector_score: float = 0.55,
+    rerank: bool = True,
+    rerank_candidates: int = 8,
 ) -> list[dict[str, Any]]:
-    """向量 + BM25 双路召回，各取 ``candidate_k`` 条后用 RRF 融合。
+    """向量 + BM25 双路召回，各取 ``candidate_k`` 条后用 RRF 融合，可选精排。
 
     Args:
         candidate_k: 每路召回条数。比最终 ``top_k`` 大，给融合留候选。
@@ -128,6 +131,8 @@ def hybrid_search(
         min_vector_score: 向量路最低余弦相似度。HNSW 迷路时会把无关块
             以 0.5 左右的分送进来，先过滤掉再融合，避免它们靠排名
             拿到和正确结果相同的 RRF 分。
+        rerank: 是否对融合结果做交叉编码器重打分。只改排序，不放松上面的门槛。
+        rerank_candidates: 送精排的候选数，精排是逐对推理，越多越慢。
     """
     embedder = _get_embedder()
     coll_cfg = CollectionConfig(name=collection_name) if collection_name else CollectionConfig()
@@ -144,9 +149,12 @@ def hybrid_search(
     )
 
     fused = _rrf_fuse([vector_hits, bm25_hits], rrf_k=rrf_k)
-    for rank, hit in enumerate(fused[:top_k], 1):
+    if rerank:
+        fused = rerank_hits(text, fused, limit=rerank_candidates)
+    result = fused[:top_k]
+    for rank, hit in enumerate(result, 1):
         hit["rank"] = rank
-    return fused[:top_k]
+    return result
 
 
 def _format_score(hit: dict[str, Any], *, hybrid: bool) -> str:
@@ -158,6 +166,8 @@ def _format_score(hit: dict[str, Any], *, hybrid: bool) -> str:
         parts.append(f"v={float(hit['vector_score']):.4f}")
     if hit.get("bm25_score") is not None:
         parts.append(f"b={float(hit['bm25_score']):.2f}")
+    if hit.get("rerank_score") is not None:
+        parts.append(f"r={float(hit['rerank_score']):.3f}")
     if parts:
         text += f"（{' '.join(parts)}）"
     return text
@@ -182,6 +192,8 @@ def main() -> None:
         help="向量路最低余弦相似度，低于它的候选不参与融合",
     )
     parser.add_argument("--vector-only", action="store_true", help="只走向量检索，用于对比")
+    parser.add_argument("--no-rerank", action="store_true", help="关闭交叉编码器精排")
+    parser.add_argument("--rerank-candidates", type=int, default=8, help="送精排的候选数")
     parser.add_argument("--max-chars", type=int, default=500, help="每条结果最多显示多少字")
     args = parser.parse_args()
 
@@ -194,6 +206,8 @@ def main() -> None:
             category=args.category,
             collection_name=args.collection,
             min_vector_score=args.min_score,
+            rerank=not args.no_rerank,
+            rerank_candidates=args.rerank_candidates,
         )
     else:
         hits = search(

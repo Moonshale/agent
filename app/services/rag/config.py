@@ -17,6 +17,16 @@ MODEL_NAME = str(MODEL_DIR) if MODEL_DIR.exists() else "BAAI/bge-small-zh-v1.5"
 
 COLLECTION_NAME = "rag_corpus"
 
+# 精排模型：交叉编码器直接给「查询-候选」对打分，用来区分双塔向量挤在一起的短文本
+RERANK_MODEL_DIR = PROJECT_ROOT / "models" / "bge-reranker-base"
+RERANK_MODEL_NAME = (
+    str(RERANK_MODEL_DIR) if RERANK_MODEL_DIR.exists() else "BAAI/bge-reranker-base"
+)
+# 截断上限：知识块最长 500 字，中文约一字一 token，320 能覆盖大半个块。
+# 实测 8 条候选 192/256/320 耗时 916/1015/1124ms；192 会把结论句在块尾的块压到
+# 0.5-0.6（相关块与无关块拉不开），320 起相关块稳定在 0.98 以上
+RERANK_MODEL_MAX_LENGTH = 320
+
 # bge 系列模型检索时建议给 query 加指令前缀，文档侧不加
 QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
 

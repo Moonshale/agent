@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # 这里再补一道向量 / BM25 分门槛，避免无关块被当成命中而跳过联网搜索
     retrieval_min_vector_score: float = 0.6
     retrieval_min_bm25_score: float = 25.0
+    # 精排：交叉编码器对 RRF 融合后的候选重打分，只改排序，不放松上面两道门槛
+    retrieval_rerank_enabled: bool = True
+    # 送精排的候选条数，交叉编码器逐对推理；实测 8 条约 0.9s，4 条约 0.44s
+    retrieval_rerank_candidates: int = 8
 
     # 会话记忆的默认值；设置页面保存后会覆盖这里的默认值
     memory_window_messages: int = 10
