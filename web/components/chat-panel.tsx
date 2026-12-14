@@ -1,93 +1,15 @@
 "use client";
 
-import { ArrowUp, Square } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { ArrowUp, CornerUpRight, MessagesSquare, Square } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { useChat } from "@/components/chat-context";
-import type { Message, Source } from "@/lib/api";
-
-// 提到模块级：避免每次渲染都新建插件数组与组件映射，memo 才能真正生效。
-const REMARK_PLUGINS = [remarkGfm];
-
-const MARKDOWN_COMPONENTS: Components = {
-  p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-  ul: ({ children }) => (
-    <ul className="mb-3 list-disc space-y-1.5 pl-5 marker:text-ink-faint">
-      {children}
-    </ul>
-  ),
-  ol: ({ children }) => (
-    <ol className="mb-3 list-decimal space-y-1.5 pl-5 marker:text-ink-faint">
-      {children}
-    </ol>
-  ),
-  li: ({ children }) => <li className="leading-[1.47]">{children}</li>,
-  h1: ({ children }) => (
-    <h2 className="mb-2 mt-5 text-[21px] font-semibold leading-[1.2] tracking-[-0.01em]">
-      {children}
-    </h2>
-  ),
-  h2: ({ children }) => (
-    <h3 className="mb-2 mt-5 text-[19px] font-semibold leading-[1.25]">{children}</h3>
-  ),
-  h3: ({ children }) => (
-    <h4 className="mb-1.5 mt-4 text-[17px] font-semibold">{children}</h4>
-  ),
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="text-action underline-offset-2 hover:underline"
-    >
-      {children}
-    </a>
-  ),
-  blockquote: ({ children }) => (
-    <blockquote className="mb-3 border-l-2 border-hairline pl-4 text-ink-muted">
-      {children}
-    </blockquote>
-  ),
-  code: ({ className, children }) => {
-    const isBlock = /language-/.test(className ?? "");
-    return (
-      <code
-        className={
-          isBlock
-            ? "text-[13px]"
-            : "rounded-[6px] bg-parchment px-1.5 py-0.5 text-[15px]"
-        }
-      >
-        {children}
-      </code>
-    );
-  },
-  pre: ({ children }) => (
-    <pre className="mb-4 overflow-x-auto rounded-[12px] bg-parchment p-4 text-[13px] leading-6">
-      {children}
-    </pre>
-  ),
-  table: ({ children }) => (
-    <div className="mb-4 overflow-x-auto rounded-[12px] border border-hairline">
-      <table className="w-full border-collapse text-left text-[14px]">
-        {children}
-      </table>
-    </div>
-  ),
-  th: ({ children }) => (
-    <th className="border-b border-hairline bg-parchment px-3 py-2 text-[13px] font-semibold">
-      {children}
-    </th>
-  ),
-  td: ({ children }) => (
-    <td className="border-b border-hairline px-3 py-2 text-[14px] last:border-b-0">
-      {children}
-    </td>
-  ),
-  hr: () => <hr className="my-5 border-hairline" />,
-};
+import { ConfirmCard } from "@/components/confirm-card";
+import { MessageList } from "@/components/message-list";
+import { SubChatDialog, type SubChatRequest } from "@/components/sub-chat-dialog";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { Conversation } from "@/lib/api";
 
 const LOADING_STATE = (
   <div className="flex h-full items-center justify-center text-[14px] text-ink-faint">
@@ -109,161 +31,232 @@ const EMPTY_STATE = (
   </div>
 );
 
-const PENDING_STATE = (
-  <span className="inline-flex items-center gap-2 text-[14px] text-ink-faint">
-    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-action" />
-    正在检索并生成…
-  </span>
-);
-
 /**
  * 聊天面板：外壳固定，内部拆成 Header / Messages / Composer 三段，
  * 各自从 context 取所需状态，不再层层透传 props。
  */
 export function ChatPanel() {
+  const { state } = useChat();
+  const [subChat, setSubChat] = useState<SubChatRequest | null>(null);
+
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col bg-canvas">
-      <ChatHeader />
-      <ChatMessages />
+      <ChatHeader onOpenSubChat={setSubChat} />
+      <ChatMessages
+        onCreateSub={(text) => {
+          if (state.activeId === null) return;
+          setSubChat({ parentId: state.activeId, conversation: null, draft: text });
+        }}
+      />
       <ChatComposer />
+      <SubChatDialog request={subChat} onClose={() => setSubChat(null)} />
     </section>
   );
 }
 
-function ChatHeader() {
+function ChatHeader({ onOpenSubChat }: { onOpenSubChat: (request: SubChatRequest) => void }) {
   const { state } = useChat();
+  const children = useMemo(
+    () => state.conversations.filter((item) => item.parent_id === state.activeId),
+    [state.conversations, state.activeId],
+  );
 
   return (
-    <header className="flex h-[52px] shrink-0 items-center border-b border-hairline px-8">
+    <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-hairline px-8">
       <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">
         {state.title}
       </h1>
+      {state.activeId !== null ? (
+        <SubConversationButton
+          parentId={state.activeId}
+          items={children}
+          onOpen={onOpenSubChat}
+        />
+      ) : null}
     </header>
   );
 }
 
-function ChatMessages() {
-  const { state } = useChat();
+interface SubConversationButtonProps {
+  parentId: number;
+  items: Conversation[];
+  onOpen: (request: SubChatRequest) => void;
+}
+
+/** 右上角子会话入口：有子会话时带数量，点开可回到任意一条。 */
+function SubConversationButton({ parentId, items, onOpen }: SubConversationButtonProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-label="子会话"
+        aria-expanded={open}
+        title="子会话"
+        className="flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-ink-muted transition-colors hover:bg-parchment hover:text-ink"
+      >
+        <MessagesSquare size={15} strokeWidth={1.8} />
+        {items.length > 0 ? <span className="tabular-nums">{items.length}</span> : null}
+      </button>
+
+      {open ? (
+        <div className="absolute right-0 top-full z-30 mt-2 w-[296px] overflow-hidden rounded-[18px] border border-hairline bg-canvas p-1.5 shadow-[0_18px_44px_rgba(0,0,0,0.12)]">
+          <p className="px-2.5 py-2 text-[12px] font-medium text-ink-faint">
+            子会话 · {items.length}
+          </p>
+          {items.length === 0 ? (
+            <p className="px-2.5 pb-2 text-[12px] leading-5 text-ink-faint">
+              选中对话里的文本后右键，可派生一个新的子会话。
+            </p>
+          ) : (
+            <ul className="max-h-[280px] overflow-y-auto">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpen({
+                        parentId,
+                        conversation: { id: item.id, title: item.title },
+                        draft: "",
+                      });
+                    }}
+                    className="w-full rounded-[12px] px-2.5 py-2 text-left text-[13px] leading-5 text-ink transition-colors hover:bg-parchment"
+                  >
+                    <span className="line-clamp-1">{item.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  text: string;
+}
+
+function ChatMessages({ onCreateSub }: { onCreateSub: (text: string) => void }) {
+  const { state, actions } = useChat();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { messages, loading, sending } = state;
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const { messages, loading, sending, pendingConfirm } = state;
 
   useEffect(() => {
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages]);
 
+  useEffect(() => {
+    if (!menu) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    const onScroll = () => setMenu(null);
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [menu]);
+
+  const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const text = window.getSelection()?.toString().trim() ?? "";
+    if (!text) return;
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, text: text.slice(0, 4000) });
+  };
+
   return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto">
+    <div
+      ref={scrollRef}
+      className="flex-1 overflow-y-auto"
+      onContextMenu={handleContextMenu}
+    >
       {loading ? (
         LOADING_STATE
       ) : messages.length === 0 ? (
         EMPTY_STATE
       ) : (
-        <div className="mx-auto w-full max-w-[720px] space-y-7 px-8 py-10">
-          {messages.map((message, index) => (
-            <MessageItem
-              key={message.id}
-              message={message}
-              streaming={sending && index === messages.length - 1}
-            />
-          ))}
+        <div className="mx-auto w-full max-w-[720px] px-8 py-10">
+          <MessageList
+            messages={messages}
+            sending={sending}
+            onRetry={actions.retry}
+            retryDisabled={sending || loading || pendingConfirm !== null}
+          />
         </div>
       )}
-    </div>
-  );
-}
 
-interface MessageItemProps {
-  message: Message;
-  streaming: boolean;
-}
-
-// memo：流式输出时只有最后一条消息的引用会变，历史消息不重新解析 Markdown。
-const MessageItem = memo(function MessageItem({
-  message,
-  streaming,
-}: MessageItemProps) {
-  if (message.role === "user") {
-    return (
-      <div className="flex justify-end [contain-intrinsic-size:auto_64px] [content-visibility:auto]">
-        <div className="max-w-[75%] whitespace-pre-wrap rounded-[18px] bg-parchment px-4 py-2.5 text-[17px] leading-[1.47] text-ink">
-          {message.content}
+      {menu ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="fixed z-40 w-[188px] overflow-hidden rounded-[14px] border border-hairline bg-canvas p-1 shadow-[0_18px_44px_rgba(0,0,0,0.16)]"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 200),
+            top: Math.min(menu.y, window.innerHeight - 80),
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onCreateSub(menu.text);
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left text-[13px] text-ink transition-colors hover:bg-parchment"
+          >
+            <CornerUpRight size={14} strokeWidth={1.8} className="text-ink-faint" />
+            新建子会话
+          </button>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="text-[17px] leading-[1.47] text-ink [contain-intrinsic-size:auto_160px] [content-visibility:auto]">
-      {message.content ? <Markdown>{message.content}</Markdown> : PENDING_STATE}
-      {streaming && message.content ? (
-        <span className="ml-0.5 inline-block h-[1.1em] w-[2px] animate-pulse bg-ink align-middle" />
       ) : null}
-      <Sources sources={message.sources} />
     </div>
   );
-});
-
-const Markdown = memo(function Markdown({ children }: { children: string }) {
-  return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-      {children}
-    </ReactMarkdown>
-  );
-});
-
-const Sources = memo(function Sources({ sources }: { sources: Source[] | null }) {
-  if (!sources || sources.length === 0) return null;
-
-  return (
-    <details className="group mt-4 min-w-0 overflow-hidden rounded-[18px] border border-hairline">
-      <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-3 px-4 py-2.5 text-[13px] text-ink-muted marker:content-none hover:text-ink">
-        <span>参考来源 · {sources.length}</span>
-        <span className="text-[11px] text-ink-faint transition-transform group-open:rotate-180">
-          ▾
-        </span>
-      </summary>
-      <ul className="border-t border-hairline">
-        {sources.map((source) => {
-          const isWeb = /^https?:\/\//.test(source.chunk);
-          return (
-            <li
-              key={`${source.rank}-${source.chunk}`}
-              className="min-w-0 border-b border-hairline px-4 py-3 last:border-b-0"
-            >
-              <div className="break-words text-[14px] font-semibold leading-6 text-ink">
-                [{source.rank}] {source.title}
-              </div>
-              {isWeb ? (
-                <a
-                  href={source.chunk}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={source.chunk}
-                  className="block truncate text-[12px] text-action hover:underline"
-                >
-                  {source.category} · {source.chunk}
-                </a>
-              ) : (
-                <div className="break-all text-[12px] text-ink-faint">
-                  {source.category} · 块 {source.chunk}
-                </div>
-              )}
-              <p className="mt-1 line-clamp-3 break-words text-[13px] leading-6 text-ink-muted">
-                {source.text}
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-    </details>
-  );
-});
+}
 
 function ChatComposer() {
   const { state, actions } = useChat();
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pending = state.pendingConfirm;
 
   const resize = () => {
     const element = textareaRef.current;
@@ -274,7 +267,7 @@ function ChatComposer() {
 
   const submit = () => {
     const value = text.trim();
-    if (!value || state.sending || state.loading) return;
+    if (!value || state.sending || state.loading || pending) return;
     actions.send(value);
     setText("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
@@ -282,12 +275,21 @@ function ChatComposer() {
 
   return (
     <div className="mx-auto w-full max-w-[720px]">
+      {pending ? (
+        <ConfirmCard
+          calls={pending.calls}
+          busy={state.sending}
+          onApprove={actions.approve}
+          onReject={actions.reject}
+        />
+      ) : null}
       <div className="flex items-end gap-2 rounded-[26px] border border-hairline bg-canvas px-4 py-2.5 transition-colors focus-within:border-action-focus focus-within:ring-2 focus-within:ring-action-focus/20">
-        <textarea
+        <Textarea
           ref={textareaRef}
           value={text}
           rows={1}
-          placeholder="输入问题…"
+          disabled={pending !== null}
+          placeholder={pending ? "请先确认上面的工具调用…" : "输入问题…"}
           aria-label="输入问题，Enter 发送，Shift + Enter 换行"
           onChange={(event) => {
             setText(event.target.value);
@@ -303,13 +305,13 @@ function ChatComposer() {
               submit();
             }
           }}
-          className="max-h-40 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-[1.47] text-ink outline-none placeholder:text-ink-faint"
+          className="max-h-40 flex-1 py-1.5 disabled:text-ink-faint"
         />
         {state.sending ? (
           <StopButton onStop={actions.stop} />
         ) : (
           <SendButton
-            disabled={!text.trim() || state.loading}
+            disabled={!text.trim() || state.loading || pending !== null}
             onSend={submit}
           />
         )}
@@ -324,27 +326,30 @@ function ChatComposer() {
 // 两个显式变体，取代原先由 sending 布尔值分叉的按钮。
 function StopButton({ onStop }: { onStop: () => void }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="secondary"
+      size="icon-lg"
       onClick={onStop}
       aria-label="停止生成"
-      className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline text-ink-muted hover:border-ink-muted hover:text-ink"
+      className="mb-0.5 border-hairline text-ink-muted hover:border-ink-muted hover:bg-transparent hover:text-ink"
     >
       <Square size={12} strokeWidth={2} />
-    </button>
+    </Button>
   );
 }
 
 function SendButton({ disabled, onSend }: { disabled: boolean; onSend: () => void }) {
   return (
-    <button
+    <Button
       type="button"
+      size="icon-lg"
       onClick={onSend}
       disabled={disabled}
       aria-label="发送"
-      className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-action text-white hover:bg-action-focus disabled:cursor-not-allowed disabled:bg-hairline disabled:text-ink-faint"
+      className="mb-0.5 disabled:bg-hairline disabled:text-ink-faint disabled:opacity-100"
     >
       <ArrowUp size={17} strokeWidth={2} />
-    </button>
+    </Button>
   );
 }

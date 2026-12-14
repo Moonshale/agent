@@ -22,7 +22,10 @@ router = APIRouter()
 
 @router.post("", response_model=ConversationOut, status_code=201)
 def create_conversation(payload: ConversationCreate, db: DbSession) -> Conversation:
-    conversation = Conversation(title=payload.title or "新会话")
+    if payload.parent_id is not None and db.get(Conversation, payload.parent_id) is None:
+        raise NotFoundError("父会话不存在")
+
+    conversation = Conversation(title=payload.title or "新会话", parent_id=payload.parent_id)
     db.add(conversation)
     db.commit()
     db.refresh(conversation)

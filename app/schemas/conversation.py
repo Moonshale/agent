@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+    parent_id: int | None = Field(default=None, description="父会话 id，用于新建子会话")
 
 
 class ConversationUpdate(BaseModel):
@@ -31,6 +32,7 @@ class ConversationOut(BaseModel):
 
     id: int
     title: str
+    parent_id: int | None = None
     created_at: datetime
     updated_at: datetime
 

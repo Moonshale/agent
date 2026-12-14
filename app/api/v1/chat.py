@@ -11,9 +11,21 @@ from app.api.deps import DbSession
 from app.core.exceptions import NotFoundError
 from app.models.conversation import Conversation
 from app.models.message import Message
-from app.schemas.chat import ChatRequest, ChatResponse, SourceItem
-from app.services.agent import answer_question
-from app.services.chat_stream import STREAM_HEADERS, stream_events
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    PendingConfirm,
+    ResumeRequest,
+    SourceItem,
+)
+from app.services.agent import answer_question, get_pending_interrupt
+from app.services.chat_stream import (
+    STREAM_HEADERS,
+    stream_events,
+    stream_resume_events,
+    thread_id_for,
+)
+from app.services.long_term_memory import inject_long_term_memory, schedule_extraction
 from app.services.memory import build_history
 
 router = APIRouter()
@@ -36,6 +48,8 @@ def _prepare(payload: ChatRequest, db: DbSession) -> tuple[int, str, list[dict[s
 
     # 先取历史（不含本轮问题），再按设置里的记忆模式裁剪/压缩
     history = build_history(db, conversation_id)
+    # 长期记忆插在历史最前面，位于 Agent 系统提示之后、本轮问题之前
+    history = inject_long_term_memory(db, history, payload.message)
 
     db.add(Message(conversation_id=conversation_id, role="user", content=payload.message))
     conversation.updated_at = datetime.now(UTC)
@@ -68,6 +82,9 @@ def chat(payload: ChatRequest, db: DbSession) -> ChatResponse:
         conversation.updated_at = datetime.now(UTC)
     db.commit()
 
+    # 异步抽取长期记忆，不阻塞本次响应
+    schedule_extraction(conversation_id, payload.message, answer)
+
     return ChatResponse(
         conversation_id=conversation_id,
         answer=answer,
@@ -81,6 +98,8 @@ def chat_stream(payload: ChatRequest, db: DbSession) -> StreamingResponse:
 
     事件序列：``start``（会话信息）→ ``sources``（检索来源）→ 若干 ``delta``
     → ``done``（完整答案）；出错时发 ``error`` 并结束。GET 版本见 ``chat_get``。
+    模型要调用工具时会先发 ``interrupt`` 并结束本轮流，等前端调
+    ``POST /chat/resume`` 决定允许/拒绝后再继续。
     """
     conversation_id, title, history = _prepare(payload, db)
 
@@ -96,3 +115,33 @@ def chat_stream(payload: ChatRequest, db: DbSession) -> StreamingResponse:
         media_type="text/event-stream",
         headers=STREAM_HEADERS,
     )
+
+
+@router.post("/chat/resume")
+def chat_resume(payload: ResumeRequest, db: DbSession) -> StreamingResponse:
+    """人工确认后继续被 ``interrupt`` 暂停的那一轮（SSE）。
+
+    拒绝时不会真的执行工具，模型会收到一条「用户拒绝执行」的工具消息后继续作答。
+    事件序列与首轮相同，若模型再次请求确认会再发一条 ``interrupt``。
+    """
+    if db.get(Conversation, payload.conversation_id) is None:
+        raise NotFoundError("会话不存在")
+
+    return StreamingResponse(
+        stream_resume_events(conversation_id=payload.conversation_id, approved=payload.approved),
+        media_type="text/event-stream",
+        headers=STREAM_HEADERS,
+    )
+
+
+@router.get("/chat/pending", response_model=PendingConfirm | None)
+def chat_pending(conversation_id: int, db: DbSession) -> PendingConfirm | None:
+    """该会话是否还停在人工确认上；刷新页面后前端用它回显确认卡片。
+
+    挂起信息只存在检查点里（确认那一轮不落消息），所以需要单独查。
+    """
+    if db.get(Conversation, conversation_id) is None:
+        raise NotFoundError("会话不存在")
+
+    pending = get_pending_interrupt(thread_id_for(conversation_id))
+    return PendingConfirm(**pending) if pending is not None else None

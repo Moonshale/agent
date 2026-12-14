@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Integer, String
+from sqlalchemy import Boolean, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -20,3 +20,9 @@ class AppSettings(TimestampMixin, Base):
     memory_window_messages: Mapped[int] = mapped_column(Integer, default=10)
     # token 模式下的上下文预算
     memory_max_tokens: Mapped[int] = mapped_column(Integer, default=2000)
+    # 长期记忆开关：开启后每轮结束异步抽取、提问时向量召回
+    long_term_memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 每次提问最多注入多少条长期记忆
+    memory_recall_top_k: Mapped[int] = mapped_column(Integer, default=5)
+    # 召回相似度门槛（0-1）
+    memory_min_score: Mapped[float] = mapped_column(Float, default=0.6)

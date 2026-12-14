@@ -4,6 +4,8 @@ import { Check, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { useChat } from "@/components/chat-context";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { Conversation } from "@/lib/api";
 
 export function Sidebar() {
@@ -13,16 +15,17 @@ export function Sidebar() {
     <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-hairline bg-parchment">
       <div className="flex items-center justify-between px-5 pb-2 pt-5">
         <span className="text-[14px] font-semibold text-ink">会话</span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon"
           onClick={actions.create}
           disabled={meta.creating}
           title="新建会话"
           aria-label="新建会话"
-          className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink disabled:opacity-40"
         >
           <Plus size={17} strokeWidth={1.8} />
-        </button>
+        </Button>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-3 pt-1">
@@ -47,14 +50,16 @@ export function Sidebar() {
       </nav>
 
       <div className="border-t border-hairline px-3 py-3">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={actions.openSettings}
-          className="flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2 text-[14px] text-ink-muted hover:bg-canvas hover:text-ink"
+          className="h-9 w-full justify-start gap-2.5 rounded-[8px] px-2 text-[14px]"
         >
           <Settings size={16} strokeWidth={1.6} />
           设置
-        </button>
+        </Button>
       </div>
     </aside>
   );
@@ -110,19 +115,23 @@ const ConversationItem = memo(function ConversationItem({
       >
         <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
         <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label="重命名会话"
             onClick={(event) => {
               event.stopPropagation();
               setEditing(true);
             }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-ink-faint hover:bg-parchment hover:text-ink"
+            className="text-ink-faint hover:bg-parchment"
           >
             <Pencil size={13} strokeWidth={1.8} />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label="删除会话"
             onClick={(event) => {
               event.stopPropagation();
@@ -130,10 +139,10 @@ const ConversationItem = memo(function ConversationItem({
                 onDelete(conversation.id);
               }
             }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-ink-faint hover:bg-parchment hover:text-[#c8102e]"
+            className="text-ink-faint hover:bg-parchment hover:text-[#c8102e]"
           >
             <Trash2 size={13} strokeWidth={1.8} />
-          </button>
+          </Button>
         </span>
       </div>
     </li>
@@ -164,7 +173,7 @@ function RenameForm({ initial, onCommit, onCancel }: RenameFormProps) {
 
   return (
     <div className="flex h-9 items-center gap-1 rounded-[8px] bg-canvas px-2 ring-2 ring-action-focus">
-      <input
+      <Input
         ref={inputRef}
         value={value}
         onChange={(event) => setValue(event.target.value)}
@@ -172,24 +181,28 @@ function RenameForm({ initial, onCommit, onCancel }: RenameFormProps) {
           if (event.key === "Enter") commit();
           if (event.key === "Escape") onCancel();
         }}
-        className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none"
+        className="h-auto min-w-0 flex-1 border-0 bg-transparent px-0 text-[14px] focus:ring-0"
       />
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         onClick={commit}
         aria-label="保存名称"
-        className="flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-parchment hover:text-ink"
+        className="hover:bg-parchment"
       >
         <Check size={14} strokeWidth={1.8} />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         onClick={onCancel}
         aria-label="取消重命名"
-        className="flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-parchment hover:text-ink"
+        className="hover:bg-parchment"
       >
         <X size={14} strokeWidth={1.8} />
-      </button>
+      </Button>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import {
   API_BASE,
   type Source,
   type StreamHandlers,
+  type ToolCall,
 } from "./api";
 
 const WS_BASE = API_BASE.replace(/^http/, "ws");
@@ -73,6 +74,13 @@ export function streamChatWs(
         break;
       case "delta":
         handlers.onDelta?.((data.text as string) ?? "");
+        break;
+      case "interrupt":
+        handlers.onInterrupt?.({
+          action: (data.action as string) ?? "tool_confirm",
+          calls: (data.calls as ToolCall[]) ?? [],
+        });
+        close();
         break;
       case "done":
         handlers.onDone?.(data as { conversation_id: number; sources: Source[] });

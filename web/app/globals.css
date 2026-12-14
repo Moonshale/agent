@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 /*
  * Apple 风格令牌，取自 design-md/apple/DESIGN.md：
@@ -15,13 +16,33 @@
   --color-action: #0066cc;
   --color-action-focus: #0071e3;
 
-  /* 兼容既有组件使用的旧命名 */
+  --color-action-soft: #eaf3fc;
+
+  /* shadcn/ui 语义令牌：全部映射到上面的 Apple 颜色，组件即用即取 */
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink);
-  --color-line: var(--color-hairline);
-  --color-muted: var(--color-ink-muted);
-  --color-subtle: var(--color-parchment);
-  --color-action-soft: #eaf3fc;
+  --color-card: var(--color-canvas);
+  --color-card-foreground: var(--color-ink);
+  --color-popover: var(--color-canvas);
+  --color-popover-foreground: var(--color-ink);
+  --color-primary: var(--color-action);
+  --color-primary-foreground: #ffffff;
+  --color-secondary: var(--color-parchment);
+  --color-secondary-foreground: var(--color-ink);
+  --color-muted: var(--color-parchment);
+  --color-muted-foreground: var(--color-ink-muted);
+  --color-accent: var(--color-parchment);
+  --color-accent-foreground: var(--color-ink);
+  --color-destructive: #c8102e;
+  --color-destructive-foreground: #ffffff;
+  --color-border: var(--color-hairline);
+  --color-input: var(--color-hairline);
+  --color-ring: var(--color-action-focus);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",

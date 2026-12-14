@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     memory_window_messages: int = 10
     memory_max_tokens: int = 2000
 
+    # 长期记忆：跨会话保存用户事实与偏好，默认开启
+    long_term_memory_enabled: bool = True
+    # 每次提问最多注入多少条长期记忆
+    memory_recall_top_k: int = 5
+    # 召回相似度门槛（0-1），低于该值的记忆不注入
+    memory_min_score: float = 0.6
+
     # Agent 编排：知识库优先，未命中时联网搜索，最多循环轮数
     agent_max_loops: int = 5
     web_search_max_results: int = 5

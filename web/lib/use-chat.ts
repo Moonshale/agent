@@ -3,13 +3,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ChatContextValue } from "@/components/chat-context";
+import type { ChatContextValue, PendingConfirm } from "@/components/chat-context";
 import {
   api,
+  resumeChat,
   streamChat,
   type Conversation,
   type Message,
   type StreamHandlers,
+  type ToolCall,
   type Transport,
 } from "@/lib/api";
 import { streamChatGet } from "@/lib/api-sse";
@@ -44,9 +46,11 @@ export function useChatController(): ChatContextValue {
   const [loading, setLoading] = useState(false);
   const [transport, setTransport] = useState<Transport>(readTransport);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const abortRef = useRef<(() => void) | null>(null);
   const selectionRef = useRef(0);
+  const pendingRef = useRef<PendingConfirm | null>(null);
   const latestRef = useRef({ activeId, sending, loading });
 
   useEffect(() => {
@@ -63,45 +67,63 @@ export function useChatController(): ChatContextValue {
   });
   const conversations = conversationsQuery.data ?? EMPTY_CONVERSATIONS;
 
+  /** 待确认状态同时写进 ref，供身份稳定的回调读取最新值。 */
+  const setPending = useCallback((value: PendingConfirm | null) => {
+    pendingRef.current = value;
+    setPendingConfirm(value);
+  }, []);
+
   const stop = useCallback(() => {
     abortRef.current?.();
     abortRef.current = null;
     setSending(false);
-  }, []);
+    setPending(null);
+  }, [setPending]);
 
-  const select = useCallback(async (id: number) => {
-    const { activeId: currentId, loading: isLoading } = latestRef.current;
-    if (id === currentId && !isLoading) return;
+  const select = useCallback(
+    async (id: number) => {
+      const { activeId: currentId, loading: isLoading } = latestRef.current;
+      if (id === currentId && !isLoading) return;
 
-    abortRef.current?.();
-    abortRef.current = null;
-    selectionRef.current += 1;
-    const token = selectionRef.current;
-    latestRef.current = { ...latestRef.current, activeId: id };
-    setSending(false);
-    setActiveId(id);
-    setMessages([]);
-    setLoading(true);
+      abortRef.current?.();
+      abortRef.current = null;
+      selectionRef.current += 1;
+      const token = selectionRef.current;
+      latestRef.current = { ...latestRef.current, activeId: id };
+      setSending(false);
+      setPending(null);
+      setActiveId(id);
+      setMessages([]);
+      setLoading(true);
 
-    try {
-      const detail = await api.getConversation(id);
-      if (selectionRef.current === token) setMessages(detail.messages);
-    } catch (error) {
-      if (selectionRef.current === token) {
-        setMessages([
-          {
-            id: -1,
-            role: "assistant",
-            content: `加载会话失败：${error instanceof Error ? error.message : "未知错误"}`,
-            sources: null,
-            created_at: new Date().toISOString(),
-          },
+      try {
+        const [detail, pending] = await Promise.all([
+          api.getConversation(id),
+          // 确认那一轮不落消息，挂起状态只能问后端检查点
+          api.getPendingConfirm(id).catch(() => null),
         ]);
+        if (selectionRef.current === token) {
+          setMessages(detail.messages);
+          setPending(pending ? { conversationId: id, calls: pending.calls } : null);
+        }
+      } catch (error) {
+        if (selectionRef.current === token) {
+          setMessages([
+            {
+              id: -1,
+              role: "assistant",
+              content: `加载会话失败：${error instanceof Error ? error.message : "未知错误"}`,
+              sources: null,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+      } finally {
+        if (selectionRef.current === token) setLoading(false);
       }
-    } finally {
-      if (selectionRef.current === token) setLoading(false);
-    }
-  }, []);
+    },
+    [setPending],
+  );
 
   const createMutation = useMutation({
     mutationFn: api.createConversation,
@@ -112,6 +134,7 @@ export function useChatController(): ChatContextValue {
       latestRef.current = { ...latestRef.current, activeId: conversation.id };
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
       setSending(false);
+      setPending(null);
       setActiveId(conversation.id);
       setMessages([]);
       setLoading(false);
@@ -136,6 +159,7 @@ export function useChatController(): ChatContextValue {
       selectionRef.current += 1;
       latestRef.current = { ...latestRef.current, activeId: null };
       setSending(false);
+      setPending(null);
       setActiveId(null);
       setMessages([]);
       setLoading(false);
@@ -151,11 +175,91 @@ export function useChatController(): ChatContextValue {
     [],
   );
 
+  /** 模型要求确认：记下待确认调用，并丢掉还没内容的占位消息。 */
+  const handleInterrupt = useCallback(
+    (assistantId: number, conversationId: number, calls: ToolCall[]) => {
+      setPending({ conversationId, calls });
+      setMessages((prev) =>
+        prev.filter((message) => message.id !== assistantId || message.content.length > 0),
+      );
+    },
+    [setPending],
+  );
+
+  /** 允许/拒绝后继续同一轮生成，事件与首轮相同，可再次停在确认上。 */
+  const runResume = useCallback(
+    async (approved: boolean) => {
+      const pending = pendingRef.current;
+      if (!pending || latestRef.current.sending) return;
+
+      const { conversationId } = pending;
+      const assistantId = -Date.now();
+
+      setPending(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          sources: null,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      setSending(true);
+
+      const handlers: StreamHandlers = {
+        onSources: (sources) =>
+          updateAssistant(assistantId, (message) => ({ ...message, sources })),
+        onDelta: (delta) =>
+          updateAssistant(assistantId, (message) => ({
+            ...message,
+            content: message.content + delta,
+          })),
+        onInterrupt: (data) => handleInterrupt(assistantId, conversationId, data.calls),
+        onError: (detail) =>
+          updateAssistant(assistantId, (message) => ({
+            ...message,
+            content: message.content || `出错了：${detail}`,
+          })),
+      };
+
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      abortRef.current = cancel;
+
+      try {
+        await resumeChat(
+          { conversation_id: conversationId, approved },
+          handlers,
+          controller.signal,
+        );
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          const detail = error instanceof Error ? error.message : "请求失败";
+          updateAssistant(assistantId, (message) => ({
+            ...message,
+            content: message.content || `出错了：${detail}`,
+          }));
+        }
+      } finally {
+        if (abortRef.current === cancel) {
+          abortRef.current = null;
+          setSending(false);
+          queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        }
+      }
+    },
+    [handleInterrupt, queryClient, setPending, updateAssistant],
+  );
+
   const send = useCallback(
     async (text: string) => {
-      if (latestRef.current.sending) return;
+      if (latestRef.current.sending || pendingRef.current) return;
 
       const conversationId = latestRef.current.activeId;
+      // 会话可能是本轮新建的，确认时要拿到后端的真实 id
+      let streamConversationId = conversationId;
       const now = new Date().toISOString();
       const userId = -Date.now();
       const assistantId = userId - 1;
@@ -175,6 +279,7 @@ export function useChatController(): ChatContextValue {
 
       const handlers: StreamHandlers = {
         onStart: (data) => {
+          streamConversationId = data.conversation_id;
           if (conversationId === null) {
             setActiveId(data.conversation_id);
             queryClient.invalidateQueries({ queryKey: ["conversations"] });
@@ -187,6 +292,11 @@ export function useChatController(): ChatContextValue {
             ...message,
             content: message.content + delta,
           })),
+        onInterrupt: (data) => {
+          if (streamConversationId !== null) {
+            handleInterrupt(assistantId, streamConversationId, data.calls);
+          }
+        },
         onError: (detail) =>
           updateAssistant(assistantId, (message) => ({
             ...message,
@@ -245,7 +355,17 @@ export function useChatController(): ChatContextValue {
         if (abortRef.current === cancel) settle();
       }
     },
-    [queryClient, transport, updateAssistant],
+    [handleInterrupt, queryClient, transport, updateAssistant],
+  );
+
+  /** 重试：把同一条用户消息再发一次，新增一轮问答，不覆盖原答案。 */
+  const retry = useCallback(
+    (message: Message) => {
+      const { sending: isSending, loading: isLoading } = latestRef.current;
+      if (isSending || isLoading || pendingRef.current) return;
+      void send(message.content);
+    },
+    [send],
   );
 
   const { mutate: createConversation, isPending: creating } = createMutation;
@@ -259,7 +379,10 @@ export function useChatController(): ChatContextValue {
       rename: (id: number, title: string) => renameConversation({ id, title }),
       remove: (id: number) => deleteConversation(id),
       send,
+      retry,
       stop,
+      approve: () => void runResume(true),
+      reject: () => void runResume(false),
       setTransport,
       openSettings: () => setSettingsOpen(true),
       closeSettings: () => setSettingsOpen(false),
@@ -268,6 +391,8 @@ export function useChatController(): ChatContextValue {
       createConversation,
       deleteConversation,
       renameConversation,
+      retry,
+      runResume,
       select,
       send,
       stop,
@@ -280,8 +405,26 @@ export function useChatController(): ChatContextValue {
   );
 
   const state = useMemo(
-    () => ({ conversations, activeId, title, messages, loading, sending, transport }),
-    [conversations, activeId, title, messages, loading, sending, transport],
+    () => ({
+      conversations,
+      activeId,
+      title,
+      messages,
+      loading,
+      sending,
+      transport,
+      pendingConfirm,
+    }),
+    [
+      conversations,
+      activeId,
+      title,
+      messages,
+      loading,
+      sending,
+      transport,
+      pendingConfirm,
+    ],
   );
 
   const meta = useMemo(() => ({ creating, settingsOpen }), [creating, settingsOpen]);

@@ -1,0 +1,303 @@
+"""长期记忆：跨会话抽取用户事实、偏好与结论，并在提问前召回注入上下文。
+
+与会话记忆（``app.services.memory``）的分工：
+
+- 会话记忆决定「这一轮带多少历史」，随会话结束而失效；
+- 长期记忆把「换会话也成立」的信息单独存档，按语义相似度召回。
+
+写入是异步的（每轮问答结束后起一个后台线程），读取是同步的（提问前召回），
+两条链路都做了降级：模型或向量服务不可用时当作没有长期记忆，不影响正常问答。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+from datetime import UTC, datetime
+from functools import lru_cache
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import NotFoundError
+from app.db.session import get_session_factory
+from app.models.long_term_memory import DEFAULT_USER_ID, MEMORY_KINDS, UserMemory
+from app.models.message import Message
+from app.models.settings import AppSettings
+from app.services.agent import get_llm
+from app.services.memory import get_app_settings
+
+EXTRACT_PROMPT = (
+    "你是长期记忆抽取器。从「用户问题」和「助手回答」中提取值得长期记住的信息，"
+    "标准是：换到以后任何一次对话里仍然成立，且再次用得上。包括：\n"
+    "- 用户的身份、职业、所在地、语言与表达偏好；\n"
+    "- 稳定的习惯、做事方式、明确提出的长期要求；\n"
+    "- 长期目标、正在推进的长期事项；\n"
+    "- 用户明确要求记住的内容；\n"
+    "- 已经确认且以后仍然适用的结论。\n"
+    "不要提取：一次性的具体问题、临时信息（天气、股价、当天日程）、"
+    "助手回答里的通用知识、密码或证件号等敏感凭证。\n"
+    '只输出 JSON 数组，每项形如 {"kind": "fact|preference|profile|decision", '
+    '"content": "一句话中文事实", "importance": 1-5}；'
+    "没有值得记的就输出 []。不要输出任何解释或 Markdown。"
+)
+
+MEMORY_HEADER = "以下是关于用户的长期记忆，回答时自然使用，不要逐条复述："
+
+# 相似度 >= DUP：视为同一条记忆，跳过；>= SUPERSEDE：视为同一事实的新说法，替换旧的
+DUP_THRESHOLD = 0.96
+SUPERSEDE_THRESHOLD = 0.86
+MAX_ITEMS_PER_TURN = 5
+MAX_CONTENT_LENGTH = 120
+
+
+@lru_cache(maxsize=1)
+def _embedder() -> Any:
+    """向量模型是重资源，按需加载（与检索层一致，避免启动即加载）。"""
+    from app.services.rag.embedder import Embedder
+
+    return Embedder()
+
+
+def _cosine(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(a * a for a in left))
+    right_norm = math.sqrt(sum(b * b for b in right))
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
+def _active_memories(db: Session, user_id: str = DEFAULT_USER_ID) -> list[UserMemory]:
+    return list(
+        db.scalars(
+            select(UserMemory).where(
+                UserMemory.user_id == user_id,
+                UserMemory.status == "active",
+            )
+        ).all()
+    )
+
+
+def recall(
+    db: Session,
+    query: str,
+    *,
+    top_k: int = 5,
+    min_score: float = 0.6,
+    user_id: str = DEFAULT_USER_ID,
+) -> list[UserMemory]:
+    """按语义相似度召回相关长期记忆；向量服务不可用时返回空列表。"""
+    if not query.strip():
+        return []
+    memories = [item for item in _active_memories(db, user_id) if item.embedding]
+    if not memories:
+        return []
+
+    vector = _embedder().encode_query(query)
+    scored = [(_cosine(vector, item.embedding or []), item) for item in memories]
+    scored = [pair for pair in scored if pair[0] >= min_score]
+    scored.sort(key=lambda pair: (pair[0], pair[1].importance), reverse=True)
+    picked = [item for _, item in scored[:top_k]]
+
+    if picked:
+        now = datetime.now(UTC)
+        for item in picked:
+            item.last_used_at = now
+    return picked
+
+
+def memory_prompt_block(memories: list[UserMemory]) -> dict[str, str] | None:
+    """把召回结果拼成一条 system 消息；没有记忆时返回 None。"""
+    if not memories:
+        return None
+    lines = "\n".join(f"- {item.content}" for item in memories)
+    return {"role": "system", "content": f"{MEMORY_HEADER}\n{lines}"}
+
+
+def inject_long_term_memory(
+    db: Session,
+    history: list[dict[str, str]],
+    query: str,
+    config: AppSettings | None = None,
+) -> list[dict[str, str]]:
+    """在历史消息最前面插入长期记忆（位于 Agent 系统提示之后、本轮问题之前）。"""
+    config = config or get_app_settings(db)
+    if not config.long_term_memory_enabled:
+        return history
+    try:
+        memories = recall(
+            db,
+            query,
+            top_k=config.memory_recall_top_k,
+            min_score=config.memory_min_score,
+        )
+    except Exception:
+        # 向量模型缺失/下载失败都退化成「没有长期记忆」
+        return history
+
+    block = memory_prompt_block(memories)
+    if block is None:
+        return history
+    return [block, *history]
+
+
+def _parse_items(raw: str) -> list[dict[str, Any]]:
+    """解析模型输出；容忍代码围栏和前后多余文字。"""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+
+    start, end = text.find("["), text.rfind("]")
+    if start == -1 or end <= start:
+        return []
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+
+    items: list[dict[str, Any]] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        content = str(entry.get("content") or "").strip()
+        if not content or len(content) > MAX_CONTENT_LENGTH:
+            continue
+        kind = str(entry.get("kind") or "fact")
+        if kind not in MEMORY_KINDS:
+            kind = "fact"
+        try:
+            importance = int(entry.get("importance") or 3)
+        except (TypeError, ValueError):
+            importance = 3
+        items.append(
+            {
+                "kind": kind,
+                "content": content,
+                "importance": max(1, min(5, importance)),
+            }
+        )
+    return items[:MAX_ITEMS_PER_TURN]
+
+
+def _extract(user_text: str, answer: str) -> list[dict[str, Any]]:
+    prompt = f"用户问题：\n{user_text or '（无）'}\n\n助手回答：\n{answer[:2000]}"
+    response = get_llm().invoke(
+        [SystemMessage(content=EXTRACT_PROMPT), HumanMessage(content=prompt)]
+    )
+    return _parse_items(str(response.content))
+
+
+def extract_and_save(
+    db: Session,
+    conversation_id: int,
+    user_text: str,
+    answer: str,
+    config: AppSettings | None = None,
+) -> list[UserMemory]:
+    """从一轮问答里抽取长期记忆并入库；相似内容按阈值跳过或替代旧记录。"""
+    config = config or get_app_settings(db)
+    if not config.long_term_memory_enabled:
+        return []
+
+    candidates = _extract(user_text, answer)
+    if not candidates:
+        return []
+
+    known = [item for item in _active_memories(db) if item.embedding]
+    saved: list[UserMemory] = []
+    for candidate in candidates:
+        content = candidate["content"]
+        vector = _embedder().encode_documents([content])[0]
+
+        best: UserMemory | None = None
+        best_score = 0.0
+        for item in known:
+            score = _cosine(vector, item.embedding or [])
+            if score > best_score:
+                best, best_score = item, score
+
+        if best is not None and best_score >= DUP_THRESHOLD:
+            continue
+        if best is not None and best_score >= SUPERSEDE_THRESHOLD:
+            best.status = "superseded"
+
+        memory = UserMemory(
+            kind=candidate["kind"],
+            content=content,
+            embedding=vector,
+            importance=candidate["importance"],
+            source_conversation_id=conversation_id,
+        )
+        db.add(memory)
+        known.append(memory)
+        saved.append(memory)
+
+    db.commit()
+    return saved
+
+
+def _last_user_message(db: Session, conversation_id: int) -> str:
+    row = db.scalars(
+        select(Message)
+        .where(Message.conversation_id == conversation_id, Message.role == "user")
+        .order_by(Message.id.desc())
+        .limit(1)
+    ).first()
+    return row.content if row is not None else ""
+
+
+def _extract_worker(conversation_id: int, user_text: str, answer: str) -> None:
+    try:
+        with get_session_factory()() as session:
+            if not user_text:
+                user_text = _last_user_message(session, conversation_id)
+            extract_and_save(session, conversation_id, user_text, answer)
+    except Exception:
+        # 后台任务不该把异常抛回请求线程；失败就这轮不记
+        return
+
+
+def schedule_extraction(conversation_id: int, user_text: str, answer: str) -> None:
+    """一轮问答结束后异步抽取记忆，不阻塞 SSE 的 done 事件。"""
+    if not answer.strip():
+        return
+    threading.Thread(
+        target=_extract_worker,
+        args=(conversation_id, user_text, answer),
+        name=f"long-term-memory-{conversation_id}",
+        daemon=True,
+    ).start()
+
+
+def list_memories(
+    db: Session, *, include_superseded: bool = False, user_id: str = DEFAULT_USER_ID
+) -> list[UserMemory]:
+    stmt = select(UserMemory).where(UserMemory.user_id == user_id)
+    if not include_superseded:
+        stmt = stmt.where(UserMemory.status == "active")
+    stmt = stmt.order_by(UserMemory.importance.desc(), UserMemory.id.desc())
+    return list(db.scalars(stmt).all())
+
+
+def delete_memory(db: Session, memory_id: int) -> None:
+    memory = db.get(UserMemory, memory_id)
+    if memory is None:
+        raise NotFoundError("记忆不存在")
+    db.delete(memory)
+    db.commit()
+
+
+def clear_memories(db: Session, user_id: str = DEFAULT_USER_ID) -> None:
+    db.execute(sa_delete(UserMemory).where(UserMemory.user_id == user_id))
+    db.commit()

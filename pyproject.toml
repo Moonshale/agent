@@ -19,6 +19,7 @@ dependencies = [
     "langchain>=1.0",
     "langchain-openai>=1.0",
     "langgraph>=1.0",
+    "langgraph-checkpoint-postgres>=3.0",
     "httpx>=0.27",
     "pyjwt>=2.8",
     "pypdf>=4.0",

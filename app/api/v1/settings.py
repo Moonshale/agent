@@ -22,6 +22,9 @@ def update_settings(payload: SettingsUpdate, db: DbSession) -> SettingsOut:
     config.memory_mode = payload.memory_mode
     config.memory_window_messages = payload.memory_window_messages
     config.memory_max_tokens = payload.memory_max_tokens
+    config.long_term_memory_enabled = payload.long_term_memory_enabled
+    config.memory_recall_top_k = payload.memory_recall_top_k
+    config.memory_min_score = payload.memory_min_score
     db.commit()
     db.refresh(config)
     return SettingsOut.model_validate(config)

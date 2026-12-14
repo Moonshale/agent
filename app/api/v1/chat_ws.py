@@ -4,8 +4,9 @@
 
     {"message": "...", "conversation_id": null, "top_k": null, "category": null}
 
-服务端逐条推送 ``{"event": "start|sources|delta|done|error", ...}``，
-推送完 ``done`` 后关闭连接；原 POST / GET 接口保持不变。
+服务端逐条推送 ``{"event": "start|sources|delta|done|interrupt|error", ...}``，
+推送完 ``done`` 后关闭连接；模型请求人工确认时会先推 ``interrupt`` 再关闭，
+前端改用 ``POST /api/v1/chat/resume`` 继续。原 POST / GET 接口保持不变。
 """
 
 from __future__ import annotations
@@ -36,9 +37,7 @@ async def chat_ws(websocket: WebSocket) -> None:
     try:
         raw = await websocket.receive_text()
         payload = ChatRequest.model_validate_json(raw)
-        conversation_id, title, history = await run_in_threadpool(
-            _prepare_in_session, payload
-        )
+        conversation_id, title, history = await run_in_threadpool(_prepare_in_session, payload)
     except Exception as exc:
         await websocket.send_json({"event": "error", "message": str(exc)})
         await websocket.close()

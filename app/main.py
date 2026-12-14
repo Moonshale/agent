@@ -19,15 +19,17 @@ from app.api.v1.router import router as v1_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.db.session import get_engine, init_db
+from app.services.agent import init_checkpointer
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """启动时建表，关闭时释放连接池。
+    """启动时建表、初始化 checkpointer，关闭时释放连接池。
 
     ``init_db`` / ``dispose`` 是同步阻塞调用，放进线程池执行，避免卡住事件循环。
     """
     await run_in_threadpool(init_db)
+    await run_in_threadpool(init_checkpointer)
     try:
         yield
     finally:

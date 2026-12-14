@@ -3,6 +3,7 @@
 from app.models.base import Base, TimestampMixin
 from app.models.conversation import Conversation
 from app.models.conversation_memory import ConversationMemory
+from app.models.long_term_memory import UserMemory
 from app.models.message import Message
 from app.models.settings import AppSettings
 
@@ -13,4 +14,5 @@ __all__ = [
     "ConversationMemory",
     "Message",
     "TimestampMixin",
+    "UserMemory",
 ]

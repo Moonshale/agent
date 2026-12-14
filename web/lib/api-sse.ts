@@ -1,4 +1,4 @@
-import { API_BASE, type Source, type StreamHandlers } from "./api";
+import { API_BASE, type Source, type StreamHandlers, type ToolCall } from "./api";
 
 export interface SseStream {
   /** 主动断开连接（相当于 POST 方案的 AbortController）。 */
@@ -62,6 +62,18 @@ export function streamChatGet(
   source.addEventListener("delta", (event) => {
     const data = read<{ text: string }>(event);
     if (data) handlers.onDelta?.(data.text ?? "");
+  });
+
+  source.addEventListener("interrupt", (event) => {
+    const data = read<{ action?: string; calls?: ToolCall[] }>(event);
+    if (data) {
+      handlers.onInterrupt?.({
+        action: data.action ?? "tool_confirm",
+        calls: data.calls ?? [],
+      });
+    }
+    // 本轮已结束，主动关闭避免 EventSource 自动重连重复提问
+    close();
   });
 
   source.addEventListener("done", (event) => {

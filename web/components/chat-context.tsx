@@ -2,7 +2,13 @@
 
 import { createContext, use, type ReactNode } from "react";
 
-import type { Conversation, Message, Transport } from "@/lib/api";
+import type { Conversation, Message, ToolCall, Transport } from "@/lib/api";
+
+/** 被 interrupt 拦下的工具调用，等用户允许/拒绝。 */
+export interface PendingConfirm {
+  conversationId: number;
+  calls: ToolCall[];
+}
 
 /** 会话与对话的状态，由 controller 提供、子组件只读订阅。 */
 export interface ChatState {
@@ -14,6 +20,8 @@ export interface ChatState {
   loading: boolean;
   sending: boolean;
   transport: Transport;
+  /** 非空表示正在等人工确认，此时生成已暂停。 */
+  pendingConfirm: PendingConfirm | null;
 }
 
 /** 界面能触发的全部行为，身份稳定，可安全传给 memo 组件。 */
@@ -23,7 +31,13 @@ export interface ChatActions {
   rename: (id: number, title: string) => void;
   remove: (id: number) => void;
   send: (text: string) => void;
+  /** 重发某条用户消息，追加一轮新问答。 */
+  retry: (message: Message) => void;
   stop: () => void;
+  /** 允许执行被拦下的工具调用并继续生成。 */
+  approve: () => void;
+  /** 拒绝执行，模型会收到拒绝结果后继续作答。 */
+  reject: () => void;
   setTransport: (transport: Transport) => void;
   openSettings: () => void;
   closeSettings: () => void;

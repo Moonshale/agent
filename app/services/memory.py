@@ -44,6 +44,9 @@ def get_app_settings(db: Session) -> AppSettings:
             memory_mode="window",
             memory_window_messages=settings.memory_window_messages,
             memory_max_tokens=settings.memory_max_tokens,
+            long_term_memory_enabled=settings.long_term_memory_enabled,
+            memory_recall_top_k=settings.memory_recall_top_k,
+            memory_min_score=settings.memory_min_score,
         )
         db.add(row)
         db.commit()
@@ -154,4 +157,7 @@ def settings_payload(config: AppSettings) -> dict[str, Any]:
         "memory_mode": config.memory_mode,
         "memory_window_messages": config.memory_window_messages,
         "memory_max_tokens": config.memory_max_tokens,
+        "long_term_memory_enabled": config.long_term_memory_enabled,
+        "memory_recall_top_k": config.memory_recall_top_k,
+        "memory_min_score": config.memory_min_score,
     }
