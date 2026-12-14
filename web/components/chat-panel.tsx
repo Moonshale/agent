@@ -1,30 +1,151 @@
 "use client";
 
-import { ArrowUp, MessageSquare, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { ArrowUp, Square } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { useChat } from "@/components/chat-context";
 import type { Message, Source } from "@/lib/api";
 
-interface ChatPanelProps {
-  title: string;
-  messages: Message[];
-  sending: boolean;
-  loading: boolean;
-  onSend: (text: string) => void;
-  onStop: () => void;
+// 提到模块级：避免每次渲染都新建插件数组与组件映射，memo 才能真正生效。
+const REMARK_PLUGINS = [remarkGfm];
+
+const MARKDOWN_COMPONENTS: Components = {
+  p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
+  ul: ({ children }) => (
+    <ul className="mb-3 list-disc space-y-1.5 pl-5 marker:text-ink-faint">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="mb-3 list-decimal space-y-1.5 pl-5 marker:text-ink-faint">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="leading-[1.47]">{children}</li>,
+  h1: ({ children }) => (
+    <h2 className="mb-2 mt-5 text-[21px] font-semibold leading-[1.2] tracking-[-0.01em]">
+      {children}
+    </h2>
+  ),
+  h2: ({ children }) => (
+    <h3 className="mb-2 mt-5 text-[19px] font-semibold leading-[1.25]">{children}</h3>
+  ),
+  h3: ({ children }) => (
+    <h4 className="mb-1.5 mt-4 text-[17px] font-semibold">{children}</h4>
+  ),
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-action underline-offset-2 hover:underline"
+    >
+      {children}
+    </a>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className="mb-3 border-l-2 border-hairline pl-4 text-ink-muted">
+      {children}
+    </blockquote>
+  ),
+  code: ({ className, children }) => {
+    const isBlock = /language-/.test(className ?? "");
+    return (
+      <code
+        className={
+          isBlock
+            ? "text-[13px]"
+            : "rounded-[6px] bg-parchment px-1.5 py-0.5 text-[15px]"
+        }
+      >
+        {children}
+      </code>
+    );
+  },
+  pre: ({ children }) => (
+    <pre className="mb-4 overflow-x-auto rounded-[12px] bg-parchment p-4 text-[13px] leading-6">
+      {children}
+    </pre>
+  ),
+  table: ({ children }) => (
+    <div className="mb-4 overflow-x-auto rounded-[12px] border border-hairline">
+      <table className="w-full border-collapse text-left text-[14px]">
+        {children}
+      </table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border-b border-hairline bg-parchment px-3 py-2 text-[13px] font-semibold">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="border-b border-hairline px-3 py-2 text-[14px] last:border-b-0">
+      {children}
+    </td>
+  ),
+  hr: () => <hr className="my-5 border-hairline" />,
+};
+
+const LOADING_STATE = (
+  <div className="flex h-full items-center justify-center text-[14px] text-ink-faint">
+    加载中…
+  </div>
+);
+
+const EMPTY_STATE = (
+  <div className="mx-auto flex h-full max-w-[720px] flex-col justify-center px-8 pb-16">
+    <h2 className="text-[34px] font-semibold leading-[1.1] tracking-[-0.02em] text-ink sm:text-[40px]">
+      有什么可以帮你？
+    </h2>
+    <p className="mt-4 max-w-[440px] text-[17px] leading-[1.47] text-ink-muted">
+      回答基于知识库检索生成，必要时联网搜索或查询实时天气，并标注参考来源。
+    </p>
+    <p className="mt-8 text-[12px] leading-5 text-ink-faint">
+      试试问：诉讼时效是多久 · 北京现在天气怎么样 · 2024 年诺贝尔物理学奖授予了谁
+    </p>
+  </div>
+);
+
+const PENDING_STATE = (
+  <span className="inline-flex items-center gap-2 text-[14px] text-ink-faint">
+    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-action" />
+    正在检索并生成…
+  </span>
+);
+
+/**
+ * 聊天面板：外壳固定，内部拆成 Header / Messages / Composer 三段，
+ * 各自从 context 取所需状态，不再层层透传 props。
+ */
+export function ChatPanel() {
+  return (
+    <section className="flex h-full min-w-0 flex-1 flex-col bg-canvas">
+      <ChatHeader />
+      <ChatMessages />
+      <ChatComposer />
+    </section>
+  );
 }
 
-export function ChatPanel({
-  title,
-  messages,
-  sending,
-  loading,
-  onSend,
-  onStop,
-}: ChatPanelProps) {
+function ChatHeader() {
+  const { state } = useChat();
+
+  return (
+    <header className="flex h-[52px] shrink-0 items-center border-b border-hairline px-8">
+      <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">
+        {state.title}
+      </h1>
+    </header>
+  );
+}
+
+function ChatMessages() {
+  const { state } = useChat();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { messages, loading, sending } = state;
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -32,57 +153,40 @@ export function ChatPanel({
   }, [messages]);
 
   return (
-    <section className="flex h-full min-w-0 flex-1 flex-col bg-white">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-      </header>
-
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        {loading ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted">
-            加载中…
-          </div>
-        ) : messages.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-6 px-6 py-8">
-            {messages.map((message, index) => (
-              <MessageRow
-                key={message.id}
-                message={message}
-                streaming={sending && index === messages.length - 1}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="shrink-0 px-6 pb-4 pt-2">
-        <Composer onSend={onSend} onStop={onStop} sending={sending} disabled={loading} />
-      </div>
-    </section>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-line text-muted">
-        <MessageSquare size={18} />
-      </div>
-      <p className="text-base font-medium">有什么可以帮你的？</p>
-      <p className="max-w-sm text-sm leading-6 text-muted">
-        回答基于知识库检索生成，并标注参考来源。
-      </p>
+    <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      {loading ? (
+        LOADING_STATE
+      ) : messages.length === 0 ? (
+        EMPTY_STATE
+      ) : (
+        <div className="mx-auto w-full max-w-[720px] space-y-7 px-8 py-10">
+          {messages.map((message, index) => (
+            <MessageItem
+              key={message.id}
+              message={message}
+              streaming={sending && index === messages.length - 1}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function MessageRow({ message, streaming }: { message: Message; streaming: boolean }) {
+interface MessageItemProps {
+  message: Message;
+  streaming: boolean;
+}
+
+// memo：流式输出时只有最后一条消息的引用会变，历史消息不重新解析 Markdown。
+const MessageItem = memo(function MessageItem({
+  message,
+  streaming,
+}: MessageItemProps) {
   if (message.role === "user") {
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[80%] whitespace-pre-wrap rounded-lg bg-subtle px-4 py-2.5 leading-6">
+      <div className="flex justify-end [contain-intrinsic-size:auto_64px] [content-visibility:auto]">
+        <div className="max-w-[75%] whitespace-pre-wrap rounded-[18px] bg-parchment px-4 py-2.5 text-[17px] leading-[1.47] text-ink">
           {message.content}
         </div>
       </div>
@@ -90,37 +194,44 @@ function MessageRow({ message, streaming }: { message: Message; streaming: boole
   }
 
   return (
-    <div className="text-sm leading-7">
-      {message.content ? (
-        <Markdown>{message.content}</Markdown>
-      ) : (
-        <span className="inline-flex items-center gap-2 text-muted">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-          正在检索并生成…
-        </span>
-      )}
+    <div className="text-[17px] leading-[1.47] text-ink [contain-intrinsic-size:auto_160px] [content-visibility:auto]">
+      {message.content ? <Markdown>{message.content}</Markdown> : PENDING_STATE}
       {streaming && message.content ? (
-        <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-foreground align-middle" />
+        <span className="ml-0.5 inline-block h-[1.1em] w-[2px] animate-pulse bg-ink align-middle" />
       ) : null}
       <Sources sources={message.sources} />
     </div>
   );
-}
+});
 
-function Sources({ sources }: { sources: Source[] | null }) {
+const Markdown = memo(function Markdown({ children }: { children: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+      {children}
+    </ReactMarkdown>
+  );
+});
+
+const Sources = memo(function Sources({ sources }: { sources: Source[] | null }) {
   if (!sources || sources.length === 0) return null;
 
   return (
-    <details className="mt-3 min-w-0 overflow-hidden rounded-lg border border-line">
-      <summary className="cursor-pointer select-none px-3 py-2 text-xs text-muted">
-        参考来源 · {sources.length}
+    <details className="group mt-4 min-w-0 overflow-hidden rounded-[18px] border border-hairline">
+      <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-3 px-4 py-2.5 text-[13px] text-ink-muted marker:content-none hover:text-ink">
+        <span>参考来源 · {sources.length}</span>
+        <span className="text-[11px] text-ink-faint transition-transform group-open:rotate-180">
+          ▾
+        </span>
       </summary>
-      <ul className="space-y-3 border-t border-line px-3 py-3">
+      <ul className="border-t border-hairline">
         {sources.map((source) => {
           const isWeb = /^https?:\/\//.test(source.chunk);
           return (
-            <li key={`${source.rank}-${source.chunk}`} className="min-w-0 text-xs leading-5">
-              <div className="break-words font-medium">
+            <li
+              key={`${source.rank}-${source.chunk}`}
+              className="min-w-0 border-b border-hairline px-4 py-3 last:border-b-0"
+            >
+              <div className="break-words text-[14px] font-semibold leading-6 text-ink">
                 [{source.rank}] {source.title}
               </div>
               {isWeb ? (
@@ -129,106 +240,28 @@ function Sources({ sources }: { sources: Source[] | null }) {
                   target="_blank"
                   rel="noreferrer"
                   title={source.chunk}
-                  className="block truncate text-muted hover:text-foreground hover:underline"
+                  className="block truncate text-[12px] text-action hover:underline"
                 >
                   {source.category} · {source.chunk}
                 </a>
               ) : (
-                <div className="break-all text-muted">
+                <div className="break-all text-[12px] text-ink-faint">
                   {source.category} · 块 {source.chunk}
                 </div>
               )}
-              <p className="mt-1 line-clamp-3 break-words text-muted">{source.text}</p>
+              <p className="mt-1 line-clamp-3 break-words text-[13px] leading-6 text-ink-muted">
+                {source.text}
+              </p>
             </li>
           );
         })}
       </ul>
     </details>
   );
-}
+});
 
-function Markdown({ children }: { children: string }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={{
-        p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-        ul: ({ children }) => (
-          <ul className="mb-3 list-disc space-y-1 pl-5">{children}</ul>
-        ),
-        ol: ({ children }) => (
-          <ol className="mb-3 list-decimal space-y-1 pl-5">{children}</ol>
-        ),
-        li: ({ children }) => <li className="leading-6">{children}</li>,
-        h1: ({ children }) => (
-          <h2 className="mb-2 mt-4 text-base font-semibold">{children}</h2>
-        ),
-        h2: ({ children }) => (
-          <h3 className="mb-2 mt-4 text-sm font-semibold">{children}</h3>
-        ),
-        h3: ({ children }) => (
-          <h4 className="mb-2 mt-3 text-sm font-medium">{children}</h4>
-        ),
-        a: ({ href, children }) => (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
-          >
-            {children}
-          </a>
-        ),
-        blockquote: ({ children }) => (
-          <blockquote className="mb-3 border-l-2 border-line pl-3 text-muted">
-            {children}
-          </blockquote>
-        ),
-        code: (props) => {
-          const isBlock = /language-/.test(props.className ?? "");
-          return (
-            <code
-              className={
-                isBlock
-                  ? "text-[13px]"
-                  : "rounded bg-subtle px-1 py-0.5 text-[13px]"
-              }
-            >
-              {props.children}
-            </code>
-          );
-        },
-        pre: ({ children }) => (
-          <pre className="mb-3 overflow-x-auto rounded-lg bg-subtle p-3 text-[13px] leading-6">
-            {children}
-          </pre>
-        ),
-        table: ({ children }) => (
-          <div className="mb-3 overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13px]">
-              {children}
-            </table>
-          </div>
-        ),
-        th: ({ children }) => (
-          <th className="border-b border-line px-2 py-1.5 font-medium">{children}</th>
-        ),
-        td: ({ children }) => <td className="border-b border-line px-2 py-1.5">{children}</td>,
-      }}
-    >
-      {children}
-    </ReactMarkdown>
-  );
-}
-
-interface ComposerProps {
-  sending: boolean;
-  disabled: boolean;
-  onSend: (text: string) => void;
-  onStop: () => void;
-}
-
-function Composer({ sending, disabled, onSend, onStop }: ComposerProps) {
+function ChatComposer() {
+  const { state, actions } = useChat();
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -241,20 +274,21 @@ function Composer({ sending, disabled, onSend, onStop }: ComposerProps) {
 
   const submit = () => {
     const value = text.trim();
-    if (!value || sending || disabled) return;
-    onSend(value);
+    if (!value || state.sending || state.loading) return;
+    actions.send(value);
     setText("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
-      <div className="flex items-end gap-2 rounded-lg border border-line p-2 transition-colors focus-within:border-foreground">
+    <div className="mx-auto w-full max-w-[720px]">
+      <div className="flex items-end gap-2 rounded-[26px] border border-hairline bg-canvas px-4 py-2.5 transition-colors focus-within:border-action-focus focus-within:ring-2 focus-within:ring-action-focus/20">
         <textarea
           ref={textareaRef}
           value={text}
           rows={1}
-          placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+          placeholder="输入问题…"
+          aria-label="输入问题，Enter 发送，Shift + Enter 换行"
           onChange={(event) => {
             setText(event.target.value);
             resize();
@@ -269,32 +303,48 @@ function Composer({ sending, disabled, onSend, onStop }: ComposerProps) {
               submit();
             }
           }}
-          className="max-h-40 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-6 outline-none placeholder:text-[#9ca3af]"
+          className="max-h-40 flex-1 resize-none bg-transparent py-1.5 text-[17px] leading-[1.47] text-ink outline-none placeholder:text-ink-faint"
         />
-        {sending ? (
-          <button
-            type="button"
-            onClick={onStop}
-            aria-label="停止生成"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:border-foreground hover:text-foreground"
-          >
-            <Square size={13} />
-          </button>
+        {state.sending ? (
+          <StopButton onStop={actions.stop} />
         ) : (
-          <button
-            type="button"
-            onClick={submit}
-            disabled={!text.trim() || disabled}
-            aria-label="发送"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground text-white transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:bg-line disabled:text-[#9ca3af]"
-          >
-            <ArrowUp size={16} />
-          </button>
+          <SendButton
+            disabled={!text.trim() || state.loading}
+            onSend={submit}
+          />
         )}
       </div>
-      <p className="mt-2 text-center text-xs text-[#9ca3af]">
-        回答由 AI 生成，请核对参考来源。
+      <p className="mt-3 text-center text-[12px] leading-5 text-ink-faint">
+        回答由 AI 生成，请核对参考来源 · Enter 发送，Shift + Enter 换行
       </p>
     </div>
+  );
+}
+
+// 两个显式变体，取代原先由 sending 布尔值分叉的按钮。
+function StopButton({ onStop }: { onStop: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onStop}
+      aria-label="停止生成"
+      className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline text-ink-muted hover:border-ink-muted hover:text-ink"
+    >
+      <Square size={12} strokeWidth={2} />
+    </button>
+  );
+}
+
+function SendButton({ disabled, onSend }: { disabled: boolean; onSend: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onSend}
+      disabled={disabled}
+      aria-label="发送"
+      className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-action text-white hover:bg-action-focus disabled:cursor-not-allowed disabled:bg-hairline disabled:text-ink-faint"
+    >
+      <ArrowUp size={17} strokeWidth={2} />
+    </button>
   );
 }
