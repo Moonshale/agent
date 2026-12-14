@@ -26,4 +26,4 @@ class SettingsUpdate(BaseModel):
     memory_max_tokens: int = Field(default=2000, ge=200, le=32000)
     long_term_memory_enabled: bool = True
     memory_recall_top_k: int = Field(default=5, ge=1, le=20)
-    memory_min_score: float = Field(default=0.6, ge=0, le=1)
+    memory_min_score: float = Field(default=0.3, ge=0, le=1)

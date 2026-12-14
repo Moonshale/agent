@@ -13,6 +13,9 @@ def test_get_settings_returns_defaults(client: TestClient) -> None:
     assert body["memory_mode"] == "window"
     assert body["memory_window_messages"] > 0
     assert body["memory_max_tokens"] > 0
+    assert body["long_term_memory_enabled"] is False
+    assert body["memory_recall_top_k"] > 0
+    assert 0 <= body["memory_min_score"] <= 1
 
 
 def test_update_settings_persists(client: TestClient) -> None:
@@ -33,6 +36,9 @@ def test_update_settings_persists(client: TestClient) -> None:
         "memory_mode": "summary_buffer",
         "memory_window_messages": 6,
         "memory_max_tokens": 1500,
+        "long_term_memory_enabled": True,
+        "memory_recall_top_k": 5,
+        "memory_min_score": 0.3,
     }
 
 

@@ -25,4 +25,4 @@ class AppSettings(TimestampMixin, Base):
     # 每次提问最多注入多少条长期记忆
     memory_recall_top_k: Mapped[int] = mapped_column(Integer, default=5)
     # 召回相似度门槛（0-1）
-    memory_min_score: Mapped[float] = mapped_column(Float, default=0.6)
+    memory_min_score: Mapped[float] = mapped_column(Float, default=0.3)

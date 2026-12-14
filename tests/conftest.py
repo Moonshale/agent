@@ -8,6 +8,8 @@ import os
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///./qa_agent_test.db"
 os.environ.setdefault("DEEPSEEK_API_KEY", "test-key")
 os.environ.setdefault("JWT_SECRET", "test-secret")
+# 测试里不触发后台记忆抽取，避免真实调用大模型；需要记忆的用例自行打开设置
+os.environ["LONG_TERM_MEMORY_ENABLED"] = "false"
 
 from collections.abc import Iterator
 

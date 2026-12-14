@@ -47,6 +47,13 @@ const TRANSPORT_OPTIONS: { value: Transport; label: string; description: string 
   { value: "ws", label: "WebSocket", description: "长连接推送，适合连续多轮对话。" },
 ];
 
+const MEMORY_KIND_LABELS: Record<string, string> = {
+  fact: "事实",
+  preference: "偏好",
+  profile: "画像",
+  decision: "结论",
+};
+
 export function SettingsDialog() {
   const { state, actions, meta } = useChat();
   const open = meta.settingsOpen;
@@ -158,6 +165,70 @@ export function SettingsDialog() {
             </section>
 
             <section className="mt-6 border-t border-hairline pt-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-ink">长期记忆</h3>
+                  <p className="mt-1 text-[12px] leading-5 text-ink-faint">
+                    开启后每轮对话结束会异步抽取值得长期记住的事实，下次提问自动召回并注入上下文。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-pressed={draft?.long_term_memory_enabled ?? false}
+                  disabled={!draft}
+                  onClick={() =>
+                    update("long_term_memory_enabled", !draft?.long_term_memory_enabled)
+                  }
+                  className={cn(
+                    "h-8 shrink-0 rounded-full px-3 text-[12px]",
+                    draft?.long_term_memory_enabled &&
+                      "border-action bg-action-soft hover:bg-action-soft",
+                  )}
+                >
+                  {draft?.long_term_memory_enabled ? "已开启" : "已关闭"}
+                </Button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[12px] text-ink-muted">每次召回条数</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={20}
+                    disabled={!draft || !draft.long_term_memory_enabled}
+                    value={draft?.memory_recall_top_k ?? ""}
+                    onChange={(event) =>
+                      update("memory_recall_top_k", Number(event.target.value) || 1)
+                    }
+                    className="mt-1.5"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[12px] text-ink-muted">相似度门槛</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={!draft || !draft.long_term_memory_enabled}
+                    value={draft?.memory_min_score ?? ""}
+                    onChange={(event) =>
+                      update("memory_min_score", Number(event.target.value))
+                    }
+                    className="mt-1.5"
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-[12px] leading-5 text-ink-faint">
+                门槛越低召回越多。分数是精排模型给出的相关概率（0–1），0.3 以上即可采纳；精排不可用时会退回向量相似度。
+              </p>
+
+              <MemoryList enabled={Boolean(draft?.long_term_memory_enabled)} />
+            </section>
+
+            <section className="mt-6 border-t border-hairline pt-5">
               <h3 className="text-[14px] font-semibold text-ink">请求方式</h3>
               <p className="mt-1 text-[12px] leading-5 text-ink-faint">
                 选择与后端通信的方式，修改后立即生效，保存在当前浏览器。
@@ -242,5 +313,74 @@ function OptionCard({ label, description, active, disabled, onSelect }: OptionCa
         </span>
       </span>
     </Button>
+  );
+}
+
+/* 长期记忆清单：让抽取结果可见、可删，避免错误记忆长期污染回答。 */
+function MemoryList({ enabled }: { enabled: boolean }) {
+  const queryClient = useQueryClient();
+  const memoriesQuery = useQuery({
+    queryKey: ["memories"],
+    queryFn: api.listMemories,
+    enabled,
+  });
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["memories"] });
+  const deleteMutation = useMutation({ mutationFn: api.deleteMemory, onSuccess: invalidate });
+  const clearMutation = useMutation({ mutationFn: api.clearMemories, onSuccess: invalidate });
+
+  if (!enabled) return null;
+
+  const memories = memoriesQuery.data ?? [];
+
+  return (
+    <div className="mt-4 rounded-[12px] border border-hairline">
+      <div className="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+        <span className="text-[12px] text-ink-muted">
+          {memoriesQuery.isLoading ? "加载中…" : `已记住 ${memories.length} 条`}
+        </span>
+        {memories.length > 0 ? (
+          <Button
+            type="button"
+            variant="plain"
+            size="sm"
+            disabled={clearMutation.isPending}
+            onClick={() => clearMutation.mutate()}
+            className="h-auto px-0 text-[12px] text-[#c8102e]"
+          >
+            清空
+          </Button>
+        ) : null}
+      </div>
+      {memories.length === 0 ? (
+        <p className="px-3.5 py-3 text-[12px] leading-5 text-ink-faint">
+          {memoriesQuery.isLoading ? "正在读取记忆…" : "还没有条目，聊得多了会自动积累。"}
+        </p>
+      ) : (
+        <ul className="divide-y divide-hairline">
+          {memories.map((memory) => (
+            <li key={memory.id} className="flex items-start gap-2 px-3.5 py-2.5">
+              <span className="mt-0.5 shrink-0 rounded-full bg-parchment px-2 py-0.5 text-[11px] text-ink-muted">
+                {MEMORY_KIND_LABELS[memory.kind] ?? "其他"}
+              </span>
+              <span className="min-w-0 flex-1 text-[12px] leading-5 text-ink">
+                {memory.content}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="删除这条记忆"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(memory.id)}
+                className="h-6 w-6 shrink-0 text-ink-faint hover:bg-parchment"
+              >
+                <X size={12} strokeWidth={1.8} />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

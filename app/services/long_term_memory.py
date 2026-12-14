@@ -5,7 +5,8 @@
 - 会话记忆决定「这一轮带多少历史」，随会话结束而失效；
 - 长期记忆把「换会话也成立」的信息单独存档，按语义相似度召回。
 
-写入是异步的（每轮问答结束后起一个后台线程），读取是同步的（提问前召回），
+写入是异步的（每轮问答结束后交给后台单线程队列），读取是同步的（提问前召回：
+向量粗排取候选、交叉编码器精排），
 两条链路都做了降级：模型或向量服务不可用时当作没有长期记忆，不影响正常问答。
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import queue
 import threading
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -30,6 +32,7 @@ from app.models.message import Message
 from app.models.settings import AppSettings
 from app.services.agent import get_llm
 from app.services.memory import get_app_settings
+from app.services.rag.rerank import rerank_scores as _rerank_scores
 
 EXTRACT_PROMPT = (
     "你是长期记忆抽取器。从「用户问题」和「助手回答」中提取值得长期记住的信息，"
@@ -53,6 +56,8 @@ DUP_THRESHOLD = 0.96
 SUPERSEDE_THRESHOLD = 0.86
 MAX_ITEMS_PER_TURN = 5
 MAX_CONTENT_LENGTH = 120
+# 精排前先用向量粗排取候选：候选越多越慢，交叉编码器是逐对推理
+MAX_CANDIDATES = 15
 
 
 @lru_cache(maxsize=1)
@@ -90,10 +95,10 @@ def recall(
     query: str,
     *,
     top_k: int = 5,
-    min_score: float = 0.6,
+    min_score: float = 0.3,
     user_id: str = DEFAULT_USER_ID,
 ) -> list[UserMemory]:
-    """按语义相似度召回相关长期记忆；向量服务不可用时返回空列表。"""
+    """按语义相似度召回相关长期记忆；模型不可用时依次降级到向量分。"""
     if not query.strip():
         return []
     memories = [item for item in _active_memories(db, user_id) if item.embedding]
@@ -101,10 +106,24 @@ def recall(
         return []
 
     vector = _embedder().encode_query(query)
-    scored = [(_cosine(vector, item.embedding or []), item) for item in memories]
-    scored = [pair for pair in scored if pair[0] >= min_score]
-    scored.sort(key=lambda pair: (pair[0], pair[1].importance), reverse=True)
-    picked = [item for _, item in scored[:top_k]]
+    scored = sorted(
+        ((_cosine(vector, item.embedding or []), item) for item in memories),
+        key=lambda pair: (pair[0], pair[1].importance),
+        reverse=True,
+    )
+    # 向量分只用来粗排取候选：短句的向量分集中在窄区间，直接当门槛会误召回
+    candidates = scored[: min(MAX_CANDIDATES, max(top_k * 3, top_k))]
+
+    probs = _rerank_scores(query, [item.content for _, item in candidates])
+    if probs is None:
+        picked = [item for score, item in candidates if score >= min_score][:top_k]
+    else:
+        ranked = sorted(
+            zip(probs, candidates, strict=True),
+            key=lambda pair: (pair[0], pair[1][1].importance),
+            reverse=True,
+        )
+        picked = [item for prob, (_, item) in ranked if prob >= min_score][:top_k]
 
     if picked:
         now = datetime.now(UTC)
@@ -215,9 +234,12 @@ def extract_and_save(
         return []
 
     known = [item for item in _active_memories(db) if item.embedding]
+    known_contents = {item.content for item in _active_memories(db)}
     saved: list[UserMemory] = []
     for candidate in candidates:
         content = candidate["content"]
+        if content in known_contents:
+            continue
         vector = _embedder().encode_documents([content])[0]
 
         best: UserMemory | None = None
@@ -241,6 +263,7 @@ def extract_and_save(
         )
         db.add(memory)
         known.append(memory)
+        known_contents.add(content)
         saved.append(memory)
 
     db.commit()
@@ -268,16 +291,47 @@ def _extract_worker(conversation_id: int, user_text: str, answer: str) -> None:
         return
 
 
+_QUEUE: queue.Queue[tuple[int, str, str]] = queue.Queue(maxsize=64)
+_worker_lock = threading.Lock()
+_worker_started = False
+
+
+def _worker_loop() -> None:
+    while True:
+        conversation_id, user_text, answer = _QUEUE.get()
+        try:
+            _extract_worker(conversation_id, user_text, answer)
+        finally:
+            _QUEUE.task_done()
+
+
+def _ensure_worker() -> None:
+    global _worker_started
+    if _worker_started:
+        return
+    with _worker_lock:
+        if _worker_started:
+            return
+        threading.Thread(
+            target=_worker_loop, name="long-term-memory", daemon=True
+        ).start()
+        _worker_started = True
+
+
 def schedule_extraction(conversation_id: int, user_text: str, answer: str) -> None:
-    """一轮问答结束后异步抽取记忆，不阻塞 SSE 的 done 事件。"""
+    """一轮问答结束后异步抽取记忆，不阻塞 SSE 的 done 事件。
+
+    用单消费者队列而不是每轮起一个线程：两个抽取任务并发时各自读不到对方尚未提交的
+    写入，会把同一条事实重复入库。
+    """
     if not answer.strip():
         return
-    threading.Thread(
-        target=_extract_worker,
-        args=(conversation_id, user_text, answer),
-        name=f"long-term-memory-{conversation_id}",
-        daemon=True,
-    ).start()
+    _ensure_worker()
+    try:
+        _QUEUE.put_nowait((conversation_id, user_text, answer))
+    except queue.Full:
+        # 队列满说明抽取严重落后，丢弃本轮比拖住请求线程更安全
+        return
 
 
 def list_memories(
