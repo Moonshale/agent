@@ -1,9 +1,11 @@
 import {
   API_BASE,
+  getToken,
   type Source,
   type StreamHandlers,
   type ToolCall,
 } from "./api";
+import { friendlyErrorMessage, NETWORK_ERROR_MESSAGE } from "./errors";
 
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
@@ -24,7 +26,10 @@ export function streamChatWs(
   body: { message: string; conversation_id: number | null },
   handlers: StreamHandlers,
 ): WsStream {
-  const socket = new WebSocket(`${WS_BASE}/api/v1/chat/ws`);
+  // 浏览器 WebSocket 不能自定义请求头，令牌走查询参数
+  const token = getToken();
+  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  const socket = new WebSocket(`${WS_BASE}/api/v1/chat/ws${query}`);
 
   let settle = () => {};
   const completed = new Promise<void>((resolve) => {
@@ -87,12 +92,14 @@ export function streamChatWs(
         close();
         break;
       case "error":
-        fail((data.message as string) || "生成失败");
+        fail(
+          friendlyErrorMessage(data.message, "生成失败，请稍后重试"),
+        );
         break;
     }
   });
 
-  socket.addEventListener("error", () => fail("WebSocket 连接失败"));
+  socket.addEventListener("error", () => fail(NETWORK_ERROR_MESSAGE));
   socket.addEventListener("close", () => close());
 
   return { close, completed };

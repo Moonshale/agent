@@ -5,8 +5,10 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 
-def test_get_settings_returns_defaults(client: TestClient) -> None:
-    response = client.get("/api/v1/settings")
+def test_get_settings_returns_defaults(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    response = client.get("/api/v1/settings", headers=auth_headers)
 
     assert response.status_code == 200
     body = response.json()
@@ -18,7 +20,9 @@ def test_get_settings_returns_defaults(client: TestClient) -> None:
     assert 0 <= body["memory_min_score"] <= 1
 
 
-def test_update_settings_persists(client: TestClient) -> None:
+def test_update_settings_persists(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
     response = client.put(
         "/api/v1/settings",
         json={
@@ -26,12 +30,13 @@ def test_update_settings_persists(client: TestClient) -> None:
             "memory_window_messages": 6,
             "memory_max_tokens": 1500,
         },
+        headers=auth_headers,
     )
 
     assert response.status_code == 200
     assert response.json()["memory_mode"] == "summary_buffer"
 
-    body = client.get("/api/v1/settings").json()
+    body = client.get("/api/v1/settings", headers=auth_headers).json()
     assert body == {
         "memory_mode": "summary_buffer",
         "memory_window_messages": 6,
@@ -42,10 +47,31 @@ def test_update_settings_persists(client: TestClient) -> None:
     }
 
 
-def test_update_settings_rejects_unknown_mode(client: TestClient) -> None:
+def test_settings_are_isolated_between_users(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    client.put(
+        "/api/v1/settings",
+        json={"memory_mode": "summary", "memory_window_messages": 6, "memory_max_tokens": 1500},
+        headers=auth_headers,
+    )
+    other = client.post(
+        "/api/v1/auth/register",
+        json={"username": "smith", "password": "secret123"},
+    ).json()
+    other_headers = {"Authorization": f"Bearer {other['access_token']}"}
+
+    body = client.get("/api/v1/settings", headers=other_headers).json()
+    assert body["memory_mode"] == "window"
+
+
+def test_update_settings_rejects_unknown_mode(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
     response = client.put(
         "/api/v1/settings",
         json={"memory_mode": "unknown", "memory_window_messages": 6, "memory_max_tokens": 1500},
+        headers=auth_headers,
     )
 
     assert response.status_code == 422

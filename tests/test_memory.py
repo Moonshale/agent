@@ -10,6 +10,7 @@ from app.db.session import get_session_factory
 from app.models.conversation import Conversation
 from app.models.conversation_memory import ConversationMemory
 from app.models.message import Message
+from app.models.long_term_memory import DEFAULT_USER_ID
 from app.models.settings import AppSettings
 from app.services import memory
 
@@ -50,6 +51,7 @@ def _set_mode(db, mode: str, window: int = 2, max_tokens: int = 2000) -> None:
     db.merge(
         AppSettings(
             id=1,
+            user_id=DEFAULT_USER_ID,
             memory_mode=mode,
             memory_window_messages=window,
             memory_max_tokens=max_tokens,

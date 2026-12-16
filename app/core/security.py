@@ -1,8 +1,4 @@
-"""密码哈希与 JWT 工具。
-
-当前版本未启用登录（见 :mod:`app.api.deps`），这里先把基础能力准备好，
-后续接入认证时直接在 ``get_current_user`` 中复用。
-"""
+"""密码哈希与 JWT 工具，登录与 :mod:`app.api.deps` 鉴权共用。"""
 
 from __future__ import annotations
 

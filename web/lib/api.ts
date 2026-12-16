@@ -1,5 +1,37 @@
+import { friendlyErrorMessage, friendlyHttpError, toRequestError } from "./errors";
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
+
+const TOKEN_KEY = "agent.token.v1";
+
+/** 读取本地登录令牌；SSR 阶段返回 null。 */
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string): void {
+  window.localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  window.localStorage.removeItem(TOKEN_KEY);
+}
+
+/** 已登录用户信息，与后端 UserOut 一致。 */
+export interface User {
+  id: string;
+  username: string;
+  phone: string | null;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
 
 export type Role = "user" | "assistant";
 
@@ -62,16 +94,33 @@ export interface MemoryItem {
   created_at: string;
 }
 
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...authHeaders(), ...init?.headers },
+    });
+  } catch (error) {
+    throw toRequestError(error);
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const detail =
-      typeof body?.detail === "string" ? body.detail : `请求失败（${response.status}）`;
+    const detail = friendlyHttpError(response.status, body?.detail);
+    if (response.status === 401) {
+      // 令牌过期或未登录：清掉本地登录态；登录/注册页自身的 401 交给表单提示
+      clearToken();
+      const { pathname } = window.location;
+      if (!pathname.startsWith("/login") && !pathname.startsWith("/register")) {
+        window.location.href = "/login";
+      }
+    }
     throw new Error(detail);
   }
 
@@ -79,6 +128,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  register: (username: string, password: string) =>
+    request<AuthResponse>("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  login: (username: string, password: string) =>
+    request<AuthResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => request<User>("/api/v1/auth/me"),
   listConversations: () => request<Conversation[]>("/api/v1/conversations"),
   createConversation: (input?: { title?: string; parent_id?: number }) =>
     request<Conversation>("/api/v1/conversations", {
@@ -140,15 +200,21 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`${API_BASE}/api/v1/chat/stream`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...authHeaders(),
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    throw toRequestError(error);
+  }
 
   await readEventStream(response, handlers);
 }
@@ -159,15 +225,21 @@ export async function resumeChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`${API_BASE}/api/v1/chat/resume`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/chat/resume`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...authHeaders(),
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    throw toRequestError(error);
+  }
 
   await readEventStream(response, handlers);
 }
@@ -177,12 +249,8 @@ async function readEventStream(
   handlers: StreamHandlers,
 ): Promise<void> {
   if (!response.ok || !response.body) {
-    const detail = await response.json().catch(() => null);
-    throw new Error(
-      typeof detail?.detail === "string"
-        ? detail.detail
-        : `请求失败（${response.status}）`,
-    );
+    const body = await response.json().catch(() => null);
+    throw new Error(friendlyHttpError(response.status, body?.detail));
   }
 
   const reader = response.body.getReader();
@@ -238,7 +306,9 @@ function dispatchEvent(raw: string, handlers: StreamHandlers) {
       handlers.onDone?.(data);
       break;
     case "error":
-      handlers.onError?.(data.message ?? "生成失败");
+      handlers.onError?.(
+        friendlyErrorMessage(data.message, "生成失败，请稍后重试"),
+      );
       break;
   }
 }

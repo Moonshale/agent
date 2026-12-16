@@ -19,6 +19,8 @@ class Conversation(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200), default="新会话")
+    # 归属用户；接入登录前的老数据没有归属（NULL），登录后对任何用户都不可见
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     # 子会话指向父会话；父会话被删时子会话一并删除
     parent_id: Mapped[int | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True

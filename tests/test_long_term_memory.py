@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.conversation import Conversation
-from app.models.long_term_memory import UserMemory
+from app.models.long_term_memory import DEFAULT_USER_ID, UserMemory
 from app.models.message import Message
 from app.models.settings import AppSettings
 from app.services import long_term_memory
@@ -83,6 +83,7 @@ def _enable(db, *, enabled: bool = True, top_k: int = 5, min_score: float = 0.3)
     db.merge(
         AppSettings(
             id=1,
+            user_id=DEFAULT_USER_ID,
             memory_mode="window",
             memory_window_messages=10,
             memory_max_tokens=2000,
@@ -297,32 +298,48 @@ def _add_memory(content: str, **kwargs) -> int:
         return memory.id
 
 
-def test_memory_api_list_and_delete(client) -> None:
-    first = _add_memory("用户偏好中文回答", importance=5)
-    _add_memory("用户是后端工程师", importance=2)
-    _add_memory("用户住在北京", importance=4, status="superseded")
+def _register(client) -> tuple[dict[str, str], str]:
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"username": "memory_user", "password": "secret123"},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    return headers, body["user"]["id"]
 
-    response = client.get("/api/v1/memories")
+
+def test_memory_api_list_and_delete(client) -> None:
+    headers, user_id = _register(client)
+    first = _add_memory("用户偏好中文回答", importance=5, user_id=user_id)
+    _add_memory("用户是后端工程师", importance=2, user_id=user_id)
+    _add_memory("用户住在北京", importance=4, status="superseded", user_id=user_id)
+
+    response = client.get("/api/v1/memories", headers=headers)
     assert response.status_code == 200
     assert [item["content"] for item in response.json()] == [
         "用户偏好中文回答",
         "用户是后端工程师",
     ]
 
-    response = client.get("/api/v1/memories", params={"include_superseded": True})
+    response = client.get(
+        "/api/v1/memories", params={"include_superseded": True}, headers=headers
+    )
     assert len(response.json()) == 3
 
-    assert client.delete(f"/api/v1/memories/{first}").status_code == 204
-    assert [item["content"] for item in client.get("/api/v1/memories").json()] == [
-        "用户是后端工程师"
-    ]
+    assert client.delete(f"/api/v1/memories/{first}", headers=headers).status_code == 204
+    assert [
+        item["content"]
+        for item in client.get("/api/v1/memories", headers=headers).json()
+    ] == ["用户是后端工程师"]
 
-    assert client.delete("/api/v1/memories/9999").status_code == 404
+    assert client.delete("/api/v1/memories/9999", headers=headers).status_code == 404
 
 
 def test_memory_api_clear(client) -> None:
-    _add_memory("用户偏好中文回答")
-    _add_memory("用户是后端工程师")
+    headers, user_id = _register(client)
+    _add_memory("用户偏好中文回答", user_id=user_id)
+    _add_memory("用户是后端工程师", user_id=user_id)
 
-    assert client.delete("/api/v1/memories").status_code == 204
-    assert client.get("/api/v1/memories").json() == []
+    assert client.delete("/api/v1/memories", headers=headers).status_code == 204
+    assert client.get("/api/v1/memories", headers=headers).json() == []

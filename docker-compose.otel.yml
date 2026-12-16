@@ -1,0 +1,22 @@
+# 本地可观测验证栈：OpenTelemetry Collector + Jaeger
+# 启动：docker compose -f docker-compose.otel.yml up -d
+# 应用侧设置 OTEL_EXPORTER=otlp、OTEL_OTLP_ENDPOINT=http://127.0.0.1:4317
+# Jaeger UI：http://localhost:16686
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel/collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    depends_on:
+      - jaeger
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686" # Jaeger UI

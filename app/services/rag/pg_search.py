@@ -16,6 +16,9 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
+from opentelemetry.trace import Status, StatusCode
+
+from app.core.telemetry import get_tracer
 from app.services.rag.bm25_store import load_index
 from app.services.rag.embedder import Embedder
 from app.services.rag.pg_store import DEFAULT_COLLECTION, PgCollection
@@ -23,6 +26,7 @@ from app.services.rag.pg_store import search as pg_vector_search
 from app.services.rag.rerank import rerank_hits
 from app.services.rag.search import _rrf_fuse
 
+tracer = get_tracer(__name__)
 _EMBEDDER: Embedder | None = None
 
 
@@ -72,26 +76,38 @@ def hybrid_search_pg(
     """
     collection = collection_name or DEFAULT_COLLECTION
 
-    vector_hits = [
-        hit
-        for hit in pg_vector_search(
-            _get_embedder().encode_query(text),
+    with tracer.start_as_current_span("retrieval.recall") as span:
+        span.set_attribute("retrieval.candidate_k", candidate_k)
+        vector_hits = [
+            hit
+            for hit in pg_vector_search(
+                _get_embedder().encode_query(text),
+                top_k=candidate_k,
+                category=category,
+                collection=collection,
+            )
+            if float(hit["score"]) >= min_vector_score
+        ]
+        bm25_hits = load_index(PgCollection(collection), f"pg_{collection}").search(
+            text,
             top_k=candidate_k,
             category=category,
-            collection=collection,
         )
-        if float(hit["score"]) >= min_vector_score
-    ]
+        fused = _rrf_fuse([vector_hits, bm25_hits], rrf_k=rrf_k)
+        span.set_attribute("retrieval.vector_hits", len(vector_hits))
+        span.set_attribute("retrieval.bm25_hits", len(bm25_hits))
+        span.set_attribute("retrieval.fused", len(fused))
 
-    bm25_hits = load_index(PgCollection(collection), f"pg_{collection}").search(
-        text,
-        top_k=candidate_k,
-        category=category,
-    )
-
-    fused = _rrf_fuse([vector_hits, bm25_hits], rrf_k=rrf_k)
     if rerank:
-        fused = rerank_hits(text, fused, limit=rerank_candidates)
+        with tracer.start_as_current_span("retrieval.rerank") as span:
+            span.set_attribute("retrieval.rerank.candidates", min(len(fused), rerank_candidates))
+            try:
+                fused = rerank_hits(text, fused, limit=rerank_candidates)
+            except Exception as exc:
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR))
+                raise
+            span.set_attribute("retrieval.rerank.returned", len(fused))
     result = fused[:top_k]
     for rank, hit in enumerate(result, 1):
         hit["rank"] = rank

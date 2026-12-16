@@ -1,4 +1,4 @@
-"""会话管理接口。"""
+"""会话管理接口：所有读写都限定在当前登录用户自己的会话内。"""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Query
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.api.deps import DbSession
+from app.api.deps import CurrentUser, DbSession
 from app.core.exceptions import NotFoundError
 from app.models.conversation import Conversation
 from app.schemas.conversation import (
@@ -20,12 +21,26 @@ from app.schemas.conversation import (
 router = APIRouter()
 
 
-@router.post("", response_model=ConversationOut, status_code=201)
-def create_conversation(payload: ConversationCreate, db: DbSession) -> Conversation:
-    if payload.parent_id is not None and db.get(Conversation, payload.parent_id) is None:
-        raise NotFoundError("父会话不存在")
+def _owned(db: Session, conversation_id: int, user_id: str) -> Conversation:
+    """取当前用户的会话；不存在或属于别人都按「不存在」处理。"""
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None or conversation.user_id != user_id:
+        raise NotFoundError("会话不存在")
+    return conversation
 
-    conversation = Conversation(title=payload.title or "新会话", parent_id=payload.parent_id)
+
+@router.post("", response_model=ConversationOut, status_code=201)
+def create_conversation(
+    payload: ConversationCreate, db: DbSession, user: CurrentUser
+) -> Conversation:
+    if payload.parent_id is not None:
+        _owned(db, payload.parent_id, user.id)
+
+    conversation = Conversation(
+        title=payload.title or "新会话",
+        parent_id=payload.parent_id,
+        user_id=user.id,
+    )
     db.add(conversation)
     db.commit()
     db.refresh(conversation)
@@ -35,30 +50,34 @@ def create_conversation(payload: ConversationCreate, db: DbSession) -> Conversat
 @router.get("", response_model=list[ConversationOut])
 def list_conversations(
     db: DbSession,
+    user: CurrentUser,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[Conversation]:
     return list(
         db.scalars(
-            select(Conversation).order_by(Conversation.updated_at.desc()).limit(limit)
+            select(Conversation)
+            .where(Conversation.user_id == user.id)
+            .order_by(Conversation.updated_at.desc())
+            .limit(limit)
         ).all()
     )
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
-def get_conversation(conversation_id: int, db: DbSession) -> Conversation:
-    conversation = db.get(Conversation, conversation_id)
-    if conversation is None:
-        raise NotFoundError("会话不存在")
-    return conversation
+def get_conversation(
+    conversation_id: int, db: DbSession, user: CurrentUser
+) -> Conversation:
+    return _owned(db, conversation_id, user.id)
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
 def update_conversation(
-    conversation_id: int, payload: ConversationUpdate, db: DbSession
+    conversation_id: int,
+    payload: ConversationUpdate,
+    db: DbSession,
+    user: CurrentUser,
 ) -> Conversation:
-    conversation = db.get(Conversation, conversation_id)
-    if conversation is None:
-        raise NotFoundError("会话不存在")
+    conversation = _owned(db, conversation_id, user.id)
     conversation.title = payload.title
     conversation.updated_at = datetime.now(UTC)
     db.commit()
@@ -67,9 +86,7 @@ def update_conversation(
 
 
 @router.delete("/{conversation_id}", status_code=204)
-def delete_conversation(conversation_id: int, db: DbSession) -> None:
-    conversation = db.get(Conversation, conversation_id)
-    if conversation is None:
-        raise NotFoundError("会话不存在")
+def delete_conversation(conversation_id: int, db: DbSession, user: CurrentUser) -> None:
+    conversation = _owned(db, conversation_id, user.id)
     db.delete(conversation)
     db.commit()

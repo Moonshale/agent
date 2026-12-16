@@ -2,9 +2,21 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import chat, chat_get, chat_ws, conversations, files, memories, settings
+from app.api.v1 import (
+    admin,
+    auth,
+    chat,
+    chat_get,
+    chat_ws,
+    conversations,
+    files,
+    memories,
+    settings,
+)
 
 router = APIRouter()
+router.include_router(admin.router, tags=["admin"])
+router.include_router(auth.router)
 router.include_router(chat.router, tags=["chat"])
 router.include_router(chat_get.router, tags=["chat"])
 router.include_router(chat_ws.router, tags=["chat"])

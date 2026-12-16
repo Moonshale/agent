@@ -3,15 +3,14 @@
 模型自己决定「直接回答」还是「调用工具」，最多
 :attr:`Settings.agent_max_loops` 轮（默认 5）::
 
-    agent（模型决策） ──调用工具──> confirm（人工确认） ──批准──> tools ──> agent
-        │                              └──拒绝（回填 ToolMessage）──> agent
+    agent（模型决策） ──调用工具──> confirm（自动放行） ──> tools ──> agent
+        │
         │直接回答 / 达到轮数上限
         v
        END / finalize（兜底作答）
 
-``confirm`` 节点只调用 ``interrupt()`` 暂停等人工决定，真正的工具执行仍在
-``tools`` 节点里，避免恢复时重跑节点导致工具被重复调用。暂停点由
-``PostgresSaver`` 写进数据库，前端确认后用 :func:`resume_answer` 恢复。
+``confirm`` 节点保留在图里，但工具调用不再暂停等人工确认，一律自动放行进入
+``tools`` 节点执行。
 
 可用工具：``search_docs``（知识库检索）、``web_search``（联网搜索）。
 提示词引导模型优先知识库，没有匹配时再联网；常识问题直接回答。
@@ -24,6 +23,9 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import time
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import Annotated, Any, TypedDict
@@ -34,17 +36,22 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.types import Command, interrupt
+from langgraph.types import Command
 from openai import OpenAIError
+from opentelemetry.trace import Span, Status, StatusCode
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app.core.config import get_settings
 from app.core.exceptions import UpstreamError
+from app.core.telemetry import get_meter, get_tracer, set_span_io
 from app.services.retrieval import search_documents
 from app.tools.search_docs import search_docs
 from app.tools.weather import format_weather, get_weather, run_get_weather
 from app.tools.web_search import run_web_search, web_search
+
+logger = logging.getLogger(__name__)
+tracer = get_tracer(__name__)
 
 AGENT_PROMPT = (
     "你是一个可以调用工具的助手。工具使用规则：\n"
@@ -86,8 +93,9 @@ class AgentState(TypedDict, total=False):
     external_sources: list[dict[str, Any]]
     sources: list[dict[str, Any]]
     answer: str
-    # 是否在真正执行工具前停下等人工确认（挂了 checkpointer 才有意义）
-    require_confirm: bool
+    # 本轮对话的 trace 上下文与起始时间
+    trace_context: dict[str, str]
+    turn_started_ns: int
 
 
 @lru_cache
@@ -237,21 +245,188 @@ def _message_text(message: Any) -> str:
     return str(content or "")
 
 
+def _format_tool_calls(tool_calls: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        f"- {call.get('name')}({json.dumps(call.get('args') or {}, ensure_ascii=False)})"
+        for call in tool_calls
+    )
+
+
+def _format_llm_input(messages: list[BaseMessage]) -> str:
+    blocks: list[str] = []
+    for message in messages:
+        role = getattr(message, "type", "message")
+        text = _message_text(message).strip()
+        block = f"[{role}]\n{text}" if text else f"[{role}]"
+        tool_calls = getattr(message, "tool_calls", None) or []
+        if tool_calls:
+            block += f"\n[工具调用]\n{_format_tool_calls(tool_calls)}"
+        blocks.append(block)
+    return "\n\n".join(blocks)
+
+
+def _format_llm_output(response: Any) -> str:
+    parts: list[str] = []
+    text = _message_text(response).strip()
+    if text:
+        parts.append(text)
+    tool_calls = getattr(response, "tool_calls", None) or []
+    if tool_calls:
+        parts.append(f"[工具调用]\n{_format_tool_calls(tool_calls)}")
+    return "\n\n".join(parts)
+
+
+def _raw_llm_output(response: Any) -> str:
+    """模型返回的完整原始响应（content、tool_calls、metadata 等）序列化为 JSON。"""
+    dump = getattr(response, "model_dump", None)
+    if callable(dump):
+        data = dump()
+    else:
+        data = {
+            "type": getattr(response, "type", "message"),
+            "content": getattr(response, "content", ""),
+            "tool_calls": getattr(response, "tool_calls", None) or [],
+            "additional_kwargs": getattr(response, "additional_kwargs", None) or {},
+            "response_metadata": getattr(response, "response_metadata", None) or {},
+            "usage_metadata": getattr(response, "usage_metadata", None),
+        }
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
 # ------------------------------------------------------------ LangGraph 节点
+
+
+@lru_cache(maxsize=1)
+def _instruments() -> tuple[Any, Any, Any]:
+    meter = get_meter(__name__)
+    return (
+        meter.create_counter("agent.steps", unit="1", description="Agent 决策轮次"),
+        meter.create_counter("agent.tool.calls", unit="1", description="工具调用次数"),
+        meter.create_histogram("llm.call.duration", unit="s", description="模型调用耗时"),
+    )
+
+
+def _record_llm_usage(span: Span, response: Any) -> None:
+    """记录 token 用量（只记数字，不记消息内容）。"""
+    usage = getattr(response, "usage_metadata", None)
+    if isinstance(usage, dict):
+        span.set_attribute("llm.usage.input_tokens", int(usage.get("input_tokens") or 0))
+        span.set_attribute("llm.usage.output_tokens", int(usage.get("output_tokens") or 0))
+        return
+    metadata = getattr(response, "response_metadata", None) or {}
+    token_usage = metadata.get("token_usage") if isinstance(metadata, dict) else None
+    if isinstance(token_usage, dict):
+        span.set_attribute("llm.usage.input_tokens", int(token_usage.get("prompt_tokens") or 0))
+        span.set_attribute(
+            "llm.usage.output_tokens", int(token_usage.get("completion_tokens") or 0)
+        )
+
+
+MISSING_TOOL_RESULT = "工具调用未执行（已取消或中断）。"
+
+
+def _sanitize_messages(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """修正消息序列，保证 ``tool_calls`` 与 ``ToolMessage`` 严格配对。
+
+    OpenAI/DeepSeek 要求带 ``tool_calls`` 的助手消息后面紧跟覆盖全部
+    ``tool_call_id`` 的 ``ToolMessage``。异常中断等场景可能在检查点里
+    留下悬空的助手工具调用，这里为缺失的结果补一条占位 ``ToolMessage``，
+    并丢弃没有对应调用的孤立 ``ToolMessage``。
+    """
+    sanitized: list[BaseMessage] = []
+    i = 0
+    total = len(messages)
+    while i < total:
+        message = messages[i]
+        tool_calls = getattr(message, "tool_calls", None) or []
+        if getattr(message, "type", None) == "ai" and tool_calls:
+            call_ids = [str(call.get("id") or "") for call in tool_calls]
+            j = i + 1
+            following: list[BaseMessage] = []
+            while j < total and getattr(messages[j], "type", None) == "tool":
+                following.append(messages[j])
+                j += 1
+            answered: set[str] = set()
+            tool_results: list[BaseMessage] = []
+            for result in following:
+                result_id = str(getattr(result, "tool_call_id", "") or "")
+                if result_id in call_ids and result_id not in answered:
+                    answered.add(result_id)
+                    tool_results.append(result)
+            sanitized.append(message)
+            sanitized.extend(tool_results)
+            for call_id in call_ids:
+                if call_id and call_id not in answered:
+                    sanitized.append(ToolMessage(content=MISSING_TOOL_RESULT, tool_call_id=call_id))
+            i = j
+            continue
+        if getattr(message, "type", None) == "tool":
+            # 没有紧邻的助手工具调用，这条结果是孤立消息，丢弃
+            i += 1
+            continue
+        sanitized.append(message)
+        i += 1
+    return sanitized
+
+
+def _call_llm(messages: list[BaseMessage], *, with_tools: bool, node: str) -> Any:
+    """统一包一层 ``llm.call`` span 与耗时指标，屏蔽模型客户端差异。"""
+    _, _, duration = _instruments()
+    model = get_settings().deepseek_model
+    messages = _sanitize_messages(messages)
+    started = time.perf_counter()
+    with tracer.start_as_current_span("llm.call") as span:
+        span.set_attribute("llm.model", model)
+        span.set_attribute("llm.node", node)
+        span.set_attribute("llm.with_tools", with_tools)
+        span.set_attribute("llm.message_count", len(messages))
+        set_span_io(span, input_text=_format_llm_input(messages))
+        try:
+            llm = get_llm_with_tools() if with_tools else get_llm()
+            response = llm.invoke(messages)
+        except Exception as exc:
+            span.record_exception(exc)
+            span.set_status(Status(StatusCode.ERROR))
+            raise
+        _record_llm_usage(span, response)
+        span.set_attribute("llm.tool_calls", len(getattr(response, "tool_calls", None) or []))
+        set_span_io(
+            span,
+            output_text=_format_llm_output(response),
+            raw_output_text=_raw_llm_output(response),
+        )
+        duration.record(time.perf_counter() - started, {"model": model, "node": node})
+        return response
 
 
 def _agent_node(state: AgentState) -> AgentState:
     """模型决策节点：直接回答，或发起一次/多次工具调用。"""
-    try:
-        response = get_llm_with_tools().invoke(state["messages"])
-    except OpenAIError as exc:
-        raise UpstreamError(f"生成答案失败：{exc}") from exc
+    steps, _, _ = _instruments()
+    loops = state.get("loops", 0) + 1
+    with tracer.start_as_current_span("agent.step") as span:
+        span.set_attribute("agent.loop", loops)
+        span.set_attribute("agent.message_count", len(state["messages"]))
+        steps.add(1)
+        try:
+            response = _call_llm(state["messages"], with_tools=True, node="agent")
+        except OpenAIError as exc:
+            span.set_status(Status(StatusCode.ERROR))
+            logger.warning(
+                "agent llm call failed",
+                extra={"extra_fields": {"node": "agent", "error_type": type(exc).__name__}},
+            )
+            raise UpstreamError("生成答案失败，请稍后重试") from exc
 
-    update: AgentState = {"messages": [response], "loops": state.get("loops", 0) + 1}
-    text = _message_text(response).strip()
-    if text and not response.tool_calls:
-        update["answer"] = text
-    return update
+        update: AgentState = {"messages": [response], "loops": loops}
+        text = _message_text(response).strip()
+        tool_calls = getattr(response, "tool_calls", None) or []
+        span.set_attribute("agent.tool_calls", len(tool_calls))
+        if tool_calls:
+            span.set_attribute("agent.tool_names", ",".join(call["name"] for call in tool_calls))
+        if text and not tool_calls:
+            update["answer"] = text
+            span.set_attribute("agent.answer_chars", len(text))
+        return update
 
 
 def _tools_node(state: AgentState) -> AgentState:
@@ -262,6 +437,7 @@ def _tools_node(state: AgentState) -> AgentState:
     """
     last = state["messages"][-1]
     settings = get_settings()
+    _, tool_counter, _ = _instruments()
     kb_sources = list(state.get("kb_sources") or [])
     external_sources = list(state.get("external_sources") or [])
     tool_messages: list[BaseMessage] = []
@@ -271,39 +447,76 @@ def _tools_node(state: AgentState) -> AgentState:
         args = call.get("args") or {}
         query = str(args.get("query") or "").strip()
         city = str(args.get("city") or "").strip()
-        try:
+        with tracer.start_as_current_span("tool.call") as span:
+            span.set_attribute("tool.name", name)
+            span.set_attribute("tool.args_keys", ",".join(sorted(args)))
+            if name in ("search_docs", "web_search"):
+                # 计数属性只记长度，正文由 span.input / span.output 统一记录
+                span.set_attribute("tool.query_chars", len(query))
             if name == "search_docs":
-                hits = _relevant_hits(
-                    search_documents(
-                        query,
-                        top_k=int(args.get("top_k") or state["top_k"]),
-                        category=args.get("category") or state.get("category"),
-                    )
+                span.set_attribute(
+                    "tool.category", str(args.get("category") or state.get("category") or "")
                 )
-                if hits:
-                    kb_sources = _kb_sources(hits)
-                    content = format_context(hits)
+            outcome = "ok"
+            try:
+                if name == "search_docs":
+                    hits = _relevant_hits(
+                        search_documents(
+                            query,
+                            top_k=int(args.get("top_k") or state["top_k"]),
+                            category=args.get("category") or state.get("category"),
+                        )
+                    )
+                    span.set_attribute("retrieval.hits", len(hits))
+                    if hits:
+                        kb_sources = _kb_sources(hits)
+                        content = format_context(hits)
+                    else:
+                        content = NO_KB_HITS_MESSAGE
+                elif name == "get_weather":
+                    if not city:
+                        outcome = "missing_arg"
+                        content = "缺少城市参数，请传中文城市名，例如“北京”。"
+                    else:
+                        weather = run_get_weather(city)
+                        external_sources = _weather_sources(weather)
+                        content = format_weather(weather)
+                elif name == "web_search":
+                    results = run_web_search(query, max_results=settings.web_search_max_results)
+                    span.set_attribute("web.results", len(results))
+                    if results:
+                        external_sources = _web_sources(results)
+                        content = _format_web_context(results)
+                    else:
+                        content = NO_WEB_RESULTS_MESSAGE
                 else:
-                    content = NO_KB_HITS_MESSAGE
-            elif name == "get_weather":
-                if not city:
-                    content = "缺少城市参数，请传中文城市名，例如“北京”。"
-                else:
-                    weather = run_get_weather(city)
-                    external_sources = _weather_sources(weather)
-                    content = format_weather(weather)
-            elif name == "web_search":
-                results = run_web_search(query, max_results=settings.web_search_max_results)
-                if results:
-                    external_sources = _web_sources(results)
-                    content = _format_web_context(results)
-                else:
-                    content = NO_WEB_RESULTS_MESSAGE
-            else:
-                content = f"未知工具：{name}"
-        except Exception as exc:  # 工具异常回填给模型，不中断整条链路
-            content = f"工具调用失败：{exc}"
-        tool_messages.append(ToolMessage(content=content, tool_call_id=call["id"]))
+                    outcome = "unknown_tool"
+                    content = f"未知工具：{name}"
+            except Exception as exc:  # 工具异常回填给模型，不中断整条链路
+                outcome = "error"
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR))
+                span.set_attribute("tool.error_type", type(exc).__name__)
+                content = f"工具调用失败：{exc}"
+            span.set_attribute("tool.outcome", outcome)
+            span.set_attribute("tool.result_chars", len(content))
+            set_span_io(
+                span,
+                input_text=f"{name}({json.dumps(args, ensure_ascii=False)})",
+                output_text=content,
+            )
+            tool_counter.add(1, {"tool.name": name, "outcome": outcome})
+            tool_messages.append(ToolMessage(content=content, tool_call_id=call["id"]))
+        logger.debug(
+            "tool call finished",
+            extra={
+                "extra_fields": {
+                    "tool": name,
+                    "outcome": outcome,
+                    "result_chars": len(content),
+                }
+            },
+        )
 
     update: AgentState = {"messages": tool_messages}
     if kb_sources:
@@ -322,50 +535,40 @@ def _finalize_node(state: AgentState) -> AgentState:
         *state["messages"][:-1],
         HumanMessage(content="请基于以上信息直接回答用户问题，不要再调用工具。"),
     ]
-    final_llm = get_llm()
-    try:
-        response = final_llm.invoke(messages)
-    except OpenAIError as exc:
-        raise UpstreamError(f"生成答案失败：{exc}") from exc
-    answer = _message_text(response).strip() or NO_RESULTS_MESSAGE
-    return {"messages": [response], "answer": answer}
+    with tracer.start_as_current_span("agent.finalize") as span:
+        span.set_attribute("agent.loop", state.get("loops", 0))
+        try:
+            response = _call_llm(messages, with_tools=False, node="finalize")
+        except OpenAIError as exc:
+            span.set_status(Status(StatusCode.ERROR))
+            logger.warning(
+                "agent llm call failed",
+                extra={"extra_fields": {"node": "finalize", "error_type": type(exc).__name__}},
+            )
+            raise UpstreamError("生成答案失败，请稍后重试") from exc
+        answer = _message_text(response).strip() or NO_RESULTS_MESSAGE
+        span.set_attribute("agent.answer_chars", len(answer))
+        return {"messages": [response], "answer": answer}
 
 
 def _confirm_node(state: AgentState) -> AgentState:
-    """人工确认节点：暂停等前端决定是否执行工具，工具执行仍留在 ``tools``。
-
-    ``interrupt()`` 恢复时会从头重跑本节点，所以它之前的语句不能有副作用；
-    这里只读最后一条 AI 消息里的工具调用参数。
-    """
-    calls = [
-        {"id": call["id"], "name": call["name"], "args": call.get("args") or {}}
-        for call in getattr(state["messages"][-1], "tool_calls", None) or []
-    ]
-    decision = interrupt({"action": "tool_confirm", "calls": calls})
-    approved = decision.get("approved") if isinstance(decision, dict) else bool(decision)
-    if approved:
-        return {}
-    # 拒绝也要回填 ToolMessage，否则模型会看到悬空的工具调用
-    return {
-        "messages": [
-            ToolMessage(content="用户拒绝执行该工具调用", tool_call_id=call["id"]) for call in calls
-        ]
-    }
+    """确认节点：保留在图里但不再暂停人工确认，工具请求一律自动放行。"""
+    return {}
 
 
 def _after_confirm(state: AgentState) -> str:
-    """批准后去执行工具；拒绝后把回填的 ToolMessage 交回模型继续作答。"""
+    """自动放行后去执行工具。"""
     return "tools" if getattr(state["messages"][-1], "tool_calls", None) else "agent"
 
 
 def _after_agent(state: AgentState) -> str:
-    """有工具调用就先确认或直接执行；到轮数上限则强制作答；否则直接结束。"""
+    """有工具调用就进入确认节点并自动执行；到轮数上限则强制作答；否则直接结束。"""
     last = state["messages"][-1]
     if not getattr(last, "tool_calls", None):
         return END
     if state.get("loops", 0) >= get_settings().agent_max_loops:
         return "finalize"
-    return "confirm" if state.get("require_confirm") else "tools"
+    return "confirm"
 
 
 def _build_graph() -> StateGraph:
@@ -441,9 +644,10 @@ def _initial_state(
     history: list[dict[str, str]] | None,
     top_k: int | None,
     category: str | None,
-    require_confirm: bool = False,
+    trace_context: dict[str, str] | None = None,
+    turn_started_ns: int | None = None,
 ) -> AgentState:
-    return {
+    state: AgentState = {
         "messages": [
             SystemMessage(content=AGENT_PROMPT),
             *_to_messages(history or []),
@@ -452,8 +656,12 @@ def _initial_state(
         "top_k": _resolve_top_k(top_k),
         "category": category,
         "loops": 0,
-        "require_confirm": require_confirm,
     }
+    if trace_context:
+        state["trace_context"] = trace_context
+    if turn_started_ns:
+        state["turn_started_ns"] = turn_started_ns
+    return state
 
 
 def _chunk_text(chunk: Any) -> str:
@@ -495,6 +703,28 @@ def answer_question(
 
 def _thread_config(thread_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread_id}}
+
+
+def _reset_thread_checkpoint(graph: Any, thread_id: str) -> None:
+    """清空该线程的旧检查点，避免上一轮状态污染新提问。
+
+    检查点会在 ``add_messages`` 下把新一轮输入的完整历史追加到旧消息上，
+    不清空会导致消息重复累积，旧检查点里残留的悬空 ``tool_calls``
+    也会一直留在上下文里，让模型接口返回 400。
+    同一轮内的中断与恢复仍复用本线程检查点，不受影响。
+    """
+    checkpointer = getattr(graph, "checkpointer", None)
+    delete_thread = getattr(checkpointer, "delete_thread", None)
+    if delete_thread is None:
+        return
+    try:
+        delete_thread(thread_id)
+    except Exception:
+        logger.warning(
+            "failed to reset thread checkpoint",
+            exc_info=True,
+            extra={"extra_fields": {"thread_id": thread_id}},
+        )
 
 
 def _stream_frames(
@@ -557,23 +787,27 @@ def stream_answer(
     top_k: int | None = None,
     category: str | None = None,
     thread_id: str | None = None,
-    require_confirm: bool | None = None,
     on_interrupt: Callable[[dict[str, Any]], None] | None = None,
+    trace_context: dict[str, str] | None = None,
+    turn_started_ns: int | None = None,
 ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
     """流式版本：yield ``(累计答案, 来源列表)``，来源在首帧返回。
 
-    传了 ``thread_id`` 才会挂 checkpointer，并默认要求人工确认：模型发起工具
-    调用时先暂停，通过 ``on_interrupt`` 抛出 ``{"action": "tool_confirm",
-    "calls": [...], "thread_id": ...}``，前端确认后交给 :func:`resume_answer`。
+    传了 ``thread_id`` 时会挂 checkpointer 保存本轮状态；工具请求经过 ``confirm``
+    节点自动放行，不再暂停等人工确认。``trace_context`` / ``turn_started_ns``
+    会随检查点保存。
     """
     graph = get_graph() if thread_id else get_plain_graph()
     config = _thread_config(thread_id) if thread_id else None
+    if thread_id:
+        _reset_thread_checkpoint(graph, thread_id)
     state = _initial_state(
         query,
         history,
         top_k,
         category,
-        require_confirm=thread_id is not None if require_confirm is None else require_confirm,
+        trace_context=trace_context,
+        turn_started_ns=turn_started_ns,
     )
     yield from _stream_frames(graph, state, config, on_interrupt=on_interrupt)
 
@@ -605,3 +839,28 @@ def get_pending_interrupt(thread_id: str) -> dict[str, Any] | None:
     for item in snapshot.interrupts:
         return dict(item.value) if isinstance(item.value, dict) else {"value": item.value}
     return None
+
+
+def get_turn_trace_context(thread_id: str) -> dict[str, Any] | None:
+    """读检查点：取回本轮挂在 checkpointer 上的 trace 上下文、起始时间与分类。
+
+    人工确认后 resume 时用它把续跑的 span 挂回同一轮对话的 trace，
+    避免一轮对话因确认被拆成多条 trace。
+    """
+    if not checkpointer_available():
+        return None
+
+    try:
+        snapshot = get_graph().get_state(_thread_config(thread_id))
+    except Exception:
+        return None
+    values = snapshot.values or {}
+    carrier = values.get("trace_context")
+    started_ns = values.get("turn_started_ns")
+    if not isinstance(carrier, dict) and not isinstance(started_ns, int):
+        return None
+    return {
+        "carrier": carrier if isinstance(carrier, dict) else None,
+        "started_ns": started_ns if isinstance(started_ns, int) else None,
+        "category": values.get("category"),
+    }

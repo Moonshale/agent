@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.services import agent
 
@@ -164,6 +164,82 @@ def test_tool_failure_degrades_gracefully(monkeypatch) -> None:
     assert "工具调用失败：网络不可用" in _texts(llm.calls[1])
 
 
+def test_tool_failure_retries_without_confirm(monkeypatch) -> None:
+    """工具失败后模型重试或降级调用时直接执行，不再人工确认。"""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    assert "confirm" in agent._build_graph().nodes
+    graph = agent._build_graph().compile(checkpointer=InMemorySaver())
+    monkeypatch.setattr(agent, "get_graph", lambda: graph)
+
+    calls: list[Any] = []
+
+    def boom(*args: Any, **__: Any):
+        calls.append(args)
+        raise RuntimeError("网络不可用")
+
+    monkeypatch.setattr(agent, "run_web_search", boom)
+    llm = FakeLLM(
+        [
+            _tool_call("web_search", {"query": "最新消息"}, "call-1"),
+            _tool_call("web_search", {"query": "最新消息"}, "call-2"),
+            AIMessage(content="暂时无法联网，请稍后再试。"),
+        ]
+    )
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: llm)
+
+    interrupts: list[dict[str, Any]] = []
+    frames = list(
+        agent.stream_answer(
+            "最新消息是什么？",
+            thread_id="t-tool-failure",
+            on_interrupt=interrupts.append,
+        )
+    )
+    assert interrupts == []
+    assert len(calls) == 2
+    assert frames[-1][0] == "暂时无法联网，请稍后再试。"
+
+
+def test_trace_context_persists_in_checkpoint(monkeypatch) -> None:
+    """trace 上下文与起始时间随检查点保存，工具自动放行后仍能取回。"""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    graph = agent._build_graph().compile(checkpointer=InMemorySaver())
+    monkeypatch.setattr(agent, "get_graph", lambda: graph)
+    monkeypatch.setattr(agent, "checkpointer_available", lambda: True)
+    monkeypatch.setattr(agent, "run_web_search", lambda *a, **k: [WEB_HIT])
+    llm = FakeLLM(
+        [
+            _tool_call("web_search", {"query": "最新消息"}, "call-1"),
+            AIMessage(content="已经查到。[1]"),
+        ]
+    )
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: llm)
+
+    interrupts: list[dict[str, Any]] = []
+    carrier = {"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+    frames = list(
+        agent.stream_answer(
+            "最新消息是什么？",
+            thread_id="t-trace-context",
+            on_interrupt=interrupts.append,
+            trace_context=carrier,
+            turn_started_ns=1700000000000000000,
+            category="law",
+        )
+    )
+    assert interrupts == []
+    assert frames[-1][0] == "已经查到。[1]"
+
+    turn = agent.get_turn_trace_context("t-trace-context")
+    assert turn == {
+        "carrier": carrier,
+        "started_ns": 1700000000000000000,
+        "category": "law",
+    }
+
+
 def test_model_calls_weather_tool(monkeypatch) -> None:
     """天气问题走 get_weather，来源标为「天气 API」。"""
     weather = {
@@ -251,3 +327,84 @@ def test_tool_message_keeps_call_id(monkeypatch) -> None:
     tool_messages = [m for m in llm.calls[1] if isinstance(m, ToolMessage)]
     assert tool_messages
     assert tool_messages[0].tool_call_id == "call-42"
+
+
+def test_call_llm_repairs_dangling_tool_calls(monkeypatch) -> None:
+    """悬空的 tool_calls 会被补上配对 ToolMessage，不把非法序列发给模型。"""
+    llm = FakeLLM([AIMessage(content="好的")])
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: llm)
+    dangling = _tool_call("get_weather", {"city": "北京"}, "call-dangling")
+    messages = [
+        SystemMessage(content="系统提示"),
+        dangling,
+        HumanMessage(content="你好"),
+    ]
+
+    agent._call_llm(messages, with_tools=True, node="agent")
+
+    sent = llm.calls[0]
+    call_index = next(i for i, m in enumerate(sent) if getattr(m, "tool_calls", None))
+    assert isinstance(sent[call_index + 1], ToolMessage)
+    assert sent[call_index + 1].tool_call_id == "call-dangling"
+    assert sent[call_index + 1].content == agent.MISSING_TOOL_RESULT
+    assert isinstance(sent[call_index + 2], HumanMessage)
+
+
+def test_call_llm_drops_orphan_tool_message(monkeypatch) -> None:
+    llm = FakeLLM([AIMessage(content="好的")])
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: llm)
+    messages = [
+        SystemMessage(content="系统提示"),
+        ToolMessage(content="孤立结果", tool_call_id="call-orphan"),
+        HumanMessage(content="你好"),
+    ]
+
+    agent._call_llm(messages, with_tools=True, node="agent")
+
+    assert not any(isinstance(m, ToolMessage) for m in llm.calls[0])
+
+
+def test_new_turn_resets_corrupted_checkpoint(monkeypatch) -> None:
+    """旧检查点残留的消息或悬空 tool_calls 会在新提问时被清空，不污染上下文。"""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    graph = agent._build_graph().compile(checkpointer=InMemorySaver())
+    monkeypatch.setattr(agent, "get_graph", lambda: graph)
+
+    config = {"configurable": {"thread_id": "t-corrupt"}}
+    graph.update_state(
+        config,
+        {
+            "messages": [
+                SystemMessage(content="旧系统提示"),
+                _tool_call("get_weather", {"city": "北京"}, "call-dangling"),
+            ]
+        },
+        as_node="agent",
+    )
+    assert len(graph.get_state(config).values["messages"]) == 2
+
+    llm = FakeLLM([AIMessage(content="你好！")])
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: llm)
+    frames = list(
+        agent.stream_answer(
+            "你好",
+            history=[
+                {"role": "user", "content": "旧问题"},
+                {"role": "assistant", "content": "旧回答"},
+            ],
+            thread_id="t-corrupt",
+        )
+    )
+
+    assert frames[-1][0] == "你好！"
+    sent = llm.calls[0]
+    assert len(sent) == 4
+    assert [type(m) for m in sent] == [SystemMessage, HumanMessage, AIMessage, HumanMessage]
+    assert not any(getattr(m, "tool_calls", None) for m in sent)
+
+    snapshot = graph.get_state(config)
+    state_messages = snapshot.values["messages"]
+    assert len(state_messages) == 5
+    assert not any(getattr(m, "tool_calls", None) for m in state_messages)
+    assert not any(isinstance(m, ToolMessage) for m in state_messages)

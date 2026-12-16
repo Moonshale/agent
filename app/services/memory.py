@@ -21,8 +21,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.conversation_memory import ConversationMemory
+from app.models.long_term_memory import DEFAULT_USER_ID
 from app.models.message import Message
-from app.models.settings import SETTINGS_ID, AppSettings
+from app.models.settings import AppSettings
 from app.services.agent import get_llm
 
 MEMORY_MODES = ("window", "token", "summary", "summary_buffer")
@@ -34,13 +35,17 @@ SUMMARY_PROMPT = (
 )
 
 
-def get_app_settings(db: Session) -> AppSettings:
-    """读取全局设置，不存在时按配置默认值建一行。"""
-    row = db.get(AppSettings, SETTINGS_ID)
+def get_app_settings(
+    db: Session, user_id: str = DEFAULT_USER_ID
+) -> AppSettings:
+    """读取该用户的设置，不存在时按配置默认值建一行。"""
+    row = db.scalars(
+        select(AppSettings).where(AppSettings.user_id == user_id)
+    ).first()
     if row is None:
         settings = get_settings()
         row = AppSettings(
-            id=SETTINGS_ID,
+            user_id=user_id,
             memory_mode="window",
             memory_window_messages=settings.memory_window_messages,
             memory_max_tokens=settings.memory_max_tokens,
@@ -117,9 +122,11 @@ def _refresh_summary(db: Session, conversation_id: int, rows: list[Message]) -> 
     return summary
 
 
-def build_history(db: Session, conversation_id: int) -> list[dict[str, str]]:
+def build_history(
+    db: Session, conversation_id: int, *, user_id: str = DEFAULT_USER_ID
+) -> list[dict[str, str]]:
     """按当前记忆模式返回要带给模型的历史消息（不含本轮问题）。"""
-    config = get_app_settings(db)
+    config = get_app_settings(db, user_id)
     rows = list(
         db.scalars(
             select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id)

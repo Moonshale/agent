@@ -23,6 +23,7 @@ import {
   type Source,
   type StreamHandlers,
 } from "@/lib/api";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 /** 打开子会话所需的最小信息：父会话、可选的历史会话、可选草稿。 */
 export interface SubChatRequest {
@@ -102,7 +103,7 @@ function SubChat({ request }: { request: SubChatRequest }) {
           {
             id: -1,
             role: "assistant",
-            content: `加载子会话失败：${error instanceof Error ? error.message : "未知错误"}`,
+            content: `加载子会话失败：${friendlyErrorMessage(error, "请稍后重试")}`,
             sources: null,
             created_at: new Date().toISOString(),
           },
@@ -199,7 +200,7 @@ function SubChat({ request }: { request: SubChatRequest }) {
       );
     } catch (error) {
       if (!controller.signal.aborted) {
-        const detail = error instanceof Error ? error.message : "请求失败";
+        const detail = friendlyErrorMessage(error, "请求失败，请稍后重试");
         updateAssistant(assistantId, { content: `出错了：${detail}` });
       }
     } finally {
@@ -253,7 +254,7 @@ function SubChat({ request }: { request: SubChatRequest }) {
       );
     } catch (error) {
       if (!controller.signal.aborted) {
-        const detail = error instanceof Error ? error.message : "请求失败";
+        const detail = friendlyErrorMessage(error, "请求失败，请稍后重试");
         updateAssistant(assistantId, { content: `出错了：${detail}` });
       }
     } finally {

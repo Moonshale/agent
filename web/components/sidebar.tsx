@@ -1,8 +1,9 @@
 "use client";
 
-import { Check, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
+import { Check, LogOut, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
+import { useAuth } from "@/components/auth-context";
 import { useChat } from "@/components/chat-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ import type { Conversation } from "@/lib/api";
 
 export function Sidebar() {
   const { state, actions, meta } = useChat();
+  const { user, logout } = useAuth();
 
   return (
     <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-hairline bg-parchment">
@@ -50,6 +52,25 @@ export function Sidebar() {
       </nav>
 
       <div className="border-t border-hairline px-3 py-3">
+        <div className="flex items-center justify-between gap-2 px-2 pb-2">
+          <span
+            className="min-w-0 flex-1 truncate text-[13px] text-ink-muted"
+            title={user?.username}
+          >
+            {user?.username}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={logout}
+            title="退出登录"
+            aria-label="退出登录"
+            className="text-ink-faint hover:bg-canvas"
+          >
+            <LogOut size={14} strokeWidth={1.8} />
+          </Button>
+        </div>
         <Button
           type="button"
           variant="ghost"

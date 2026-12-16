@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile
 
+from app.api.deps import CurrentUser
 from app.core.config import get_settings
 from app.core.exceptions import BadRequestError
 from app.schemas.chat import UploadOut
@@ -19,7 +20,7 @@ PREVIEW_CHARS = 500
 
 
 @router.post("/upload", response_model=UploadOut)
-def upload_file(file: UploadFile = File(...)) -> UploadOut:
+def upload_file(user: CurrentUser, file: UploadFile = File(...)) -> UploadOut:
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
         raise BadRequestError(f"不支持的文件类型：{suffix or '未知'}")

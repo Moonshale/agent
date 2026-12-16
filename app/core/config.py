@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # config.py 位于 app/core/，parents[2] 即项目根目录
@@ -75,11 +76,33 @@ class Settings(BaseSettings):
     # 上传
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
 
-    # 认证（当前未启用登录，字段预留给后续接入）
+    # 认证：用户名密码登录后签发 JWT，前端在 Authorization 头里携带
     # 必填：从环境变量 JWT_SECRET 读取，缺失时启动即报错，避免误用弱默认值
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    # 没有 refresh token，有效期给长一点，避免用一小时后被踢下线
+    access_token_expire_minutes: int = 7 * 24 * 60
+
+    # 可观测：OpenTelemetry。本地默认 console 输出便于验证，
+    # 生产改为 otlp 并指向 Collector（见 docker-compose.otel.yml）
+    otel_enabled: bool = True
+    otel_service_name: str = "qa-agent"
+    otel_environment: str = "development"
+    otel_exporter: Literal["none", "console", "otlp"] = "console"
+    otel_otlp_endpoint: str = "http://127.0.0.1:4317"
+    otel_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+
+    # 日志库：独立数据库只存结构化日志（不存 trace/metric），默认库名 qa_agent_logs
+    log_db_enabled: bool = True
+    log_database_url: str = (
+        "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/qa_agent_logs"
+    )
+
+    # Trace 库：独立数据库只存 trace 元数据与 span，默认库名 qa_agent_traces
+    trace_db_enabled: bool = True
+    trace_database_url: str = (
+        "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/qa_agent_traces"
+    )
 
 
 @lru_cache

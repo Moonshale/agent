@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { streamChatGet } from "@/lib/api-sse";
 import { streamChatWs } from "@/lib/api-ws";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 const TRANSPORT_STORAGE_KEY = "agent.transport.v1";
 const DEFAULT_TITLE = "知识库问答";
@@ -112,7 +113,7 @@ export function useChatController(): ChatContextValue {
             {
               id: -1,
               role: "assistant",
-              content: `加载会话失败：${error instanceof Error ? error.message : "未知错误"}`,
+              content: `加载会话失败：${friendlyErrorMessage(error, "请稍后重试")}`,
               sources: null,
               created_at: new Date().toISOString(),
             },
@@ -236,7 +237,7 @@ export function useChatController(): ChatContextValue {
         );
       } catch (error) {
         if (!controller.signal.aborted) {
-          const detail = error instanceof Error ? error.message : "请求失败";
+          const detail = friendlyErrorMessage(error, "请求失败，请稍后重试");
           updateAssistant(assistantId, (message) => ({
             ...message,
             content: message.content || `出错了：${detail}`,
@@ -345,7 +346,7 @@ export function useChatController(): ChatContextValue {
         );
       } catch (error) {
         if (!controller.signal.aborted) {
-          const detail = error instanceof Error ? error.message : "请求失败";
+          const detail = friendlyErrorMessage(error, "请求失败，请稍后重试");
           updateAssistant(assistantId, (message) => ({
             ...message,
             content: message.content || `出错了：${detail}`,

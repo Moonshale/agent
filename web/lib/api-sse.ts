@@ -1,4 +1,11 @@
-import { API_BASE, type Source, type StreamHandlers, type ToolCall } from "./api";
+import {
+  API_BASE,
+  getToken,
+  type Source,
+  type StreamHandlers,
+  type ToolCall,
+} from "./api";
+import { friendlyErrorMessage } from "./errors";
 
 export interface SseStream {
   /** 主动断开连接（相当于 POST 方案的 AbortController）。 */
@@ -21,6 +28,9 @@ export function streamChatGet(
   if (body.conversation_id !== null) {
     params.set("conversation_id", String(body.conversation_id));
   }
+  // EventSource 不能自定义请求头，令牌只能放查询参数
+  const token = getToken();
+  if (token) params.set("token", token);
 
   const source = new EventSource(
     `${API_BASE}/api/v1/chat/stream?${params.toString()}`,
@@ -85,7 +95,11 @@ export function streamChatGet(
   // 同名监听同时接收后端 error 事件与连接层错误（后者没有 data）
   source.addEventListener("error", (event) => {
     const data = read<{ message?: string }>(event);
-    handlers.onError?.(data?.message ?? "连接中断");
+    handlers.onError?.(
+      data?.message
+        ? friendlyErrorMessage(data.message, "生成失败，请稍后重试")
+        : "连接中断，请稍后重试",
+    );
     close();
   });
 
