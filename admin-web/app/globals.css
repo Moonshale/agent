@@ -82,6 +82,10 @@ body {
   padding: 0;
 }
 
+.table-card .ant-table-body {
+  min-height: 200px;
+}
+
 .table-card .ant-table-thead > tr > th {
   font-size: 12px;
   font-weight: 500;

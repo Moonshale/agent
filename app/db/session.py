@@ -17,6 +17,8 @@ from app.core.config import get_settings
 _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "conversations": {"user_id": "VARCHAR(36)"},
     "app_settings": {"user_id": "VARCHAR(36)"},
+    "messages": {"attachments": "JSON"},
+    "chat_runs": {"status_text": "VARCHAR(200)"},
 }
 
 
@@ -48,12 +50,14 @@ def _ensure_columns(engine: Engine) -> None:
                 continue
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}"))
-                conn.execute(
-                    text(
-                        f"CREATE INDEX IF NOT EXISTS ix_{table}_{name} "
-                        f"ON {table} ({name})"
+                # JSON/TEXT 列没有默认 btree 操作符类，PostgreSQL 建索引会报错
+                if ddl_type.upper() not in {"JSON", "JSONB", "TEXT"}:
+                    conn.execute(
+                        text(
+                            f"CREATE INDEX IF NOT EXISTS ix_{table}_{name} "
+                            f"ON {table} ({name})"
+                        )
                     )
-                )
 
 
 def init_db() -> None:

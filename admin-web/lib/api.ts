@@ -1,5 +1,5 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
+// 默认同源走 Next rewrites 代理；需要直连后端时再设置 NEXT_PUBLIC_API_BASE
+export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
 export interface Paginated<T> {
   items: T[];
@@ -25,6 +25,13 @@ export interface TraceRecord {
   user_id: string | null;
   outcome: string | null;
   duration_ms: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  models: string[];
+  tools: string[];
+  retry_count: number;
+  error_summary: string | null;
 }
 
 export interface TraceSpan {

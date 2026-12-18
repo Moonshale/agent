@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from opentelemetry import trace
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession
@@ -26,6 +28,7 @@ from app.services.chat_stream import (
     stream_resume_events,
     thread_id_for,
 )
+from app.services import attachments as attachment_service
 from app.services.long_term_memory import inject_long_term_memory, schedule_extraction
 from app.services.memory import build_history
 
@@ -41,8 +44,16 @@ def _owned_conversation(db: Session, conversation_id: int, user_id: str) -> Conv
 
 def _prepare(
     payload: ChatRequest, db: Session, user_id: str
-) -> tuple[int, str, list[dict[str, str]]]:
-    """新建/校验会话、按记忆模式取历史、落用户消息，返回 (会话 id, 标题, 历史消息)。"""
+) -> tuple[int, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """新建/校验会话、校验附件、按记忆模式取历史、落用户消息。
+
+    返回 (会话 id, 标题, 历史消息, 本轮附件完整内容)。
+    """
+    # 先校验附件归属，避免无效请求创建会话/落消息
+    owned = attachment_service.load_owned(db, payload.attachment_ids, user_id)
+    snapshots = [attachment_service.snapshot(item) for item in owned]
+    current_attachments = [attachment_service.materialize(item) for item in owned]
+
     if payload.conversation_id is None:
         conversation = Conversation(title=payload.message[:30], user_id=user_id)
         db.add(conversation)
@@ -56,25 +67,35 @@ def _prepare(
 
     # 先取历史（不含本轮问题），再按设置里的记忆模式裁剪/压缩
     history = build_history(db, conversation_id, user_id=user_id)
+    # 历史消息里带着附件快照，补齐文本/图片路径供模型理解之前上传的内容
+    history = attachment_service.hydrate_history(db, history, user_id)
     # 长期记忆插在历史最前面，位于 Agent 系统提示之后、本轮问题之前
     history = inject_long_term_memory(db, history, payload.message, user_id=user_id)
 
-    db.add(Message(conversation_id=conversation_id, role="user", content=payload.message))
+    db.add(
+        Message(
+            conversation_id=conversation_id,
+            role="user",
+            content=payload.message,
+            attachments=snapshots or None,
+        )
+    )
     conversation.updated_at = datetime.now(UTC)
     db.commit()
 
-    return conversation_id, title, history
+    return conversation_id, title, history, current_attachments
 
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(payload: ChatRequest, db: DbSession, user: CurrentUser) -> ChatResponse:
-    conversation_id, _, history = _prepare(payload, db, user.id)
+    conversation_id, _, history, attachments = _prepare(payload, db, user.id)
 
     answer, sources = answer_question(
         payload.message,
         history=history,
         top_k=payload.top_k,
         category=payload.category,
+        attachments=attachments,
     )
 
     conversation = db.get(Conversation, conversation_id)
@@ -111,7 +132,7 @@ def chat_stream(
     模型要调用工具时会先发 ``interrupt`` 并结束本轮流，等前端调
     ``POST /chat/resume`` 决定允许/拒绝后再继续。
     """
-    conversation_id, title, history = _prepare(payload, db, user.id)
+    conversation_id, title, history, attachments = _prepare(payload, db, user.id)
 
     return StreamingResponse(
         stream_events(
@@ -122,6 +143,8 @@ def chat_stream(
             top_k=payload.top_k,
             category=payload.category,
             user_id=user.id,
+            attachments=attachments,
+            request_span=trace.get_current_span(),
         ),
         media_type="text/event-stream",
         headers=STREAM_HEADERS,
@@ -144,6 +167,7 @@ def chat_resume(
             conversation_id=payload.conversation_id,
             approved=payload.approved,
             user_id=user.id,
+            request_span=trace.get_current_span(),
         ),
         media_type="text/event-stream",
         headers=STREAM_HEADERS,

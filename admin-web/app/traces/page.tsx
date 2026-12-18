@@ -22,7 +22,14 @@ import {
 
 import { TraceDrawer } from "@/components/trace-drawer";
 import { listTraces, type TraceRecord } from "@/lib/api";
-import { formatDateTime, formatDuration } from "@/lib/format";
+import {
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  outcomeColor,
+  outcomeLabel,
+} from "@/lib/format";
+import { useTableScrollY } from "@/lib/use-table-scroll";
 
 const PAGE_SIZE = 20;
 const { Text, Title } = Typography;
@@ -37,6 +44,7 @@ export default function TracesPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [activeTraceId, setActiveTraceId] = useState<string | null>(null);
+  const { containerRef, scrollY } = useTableScrollY([error, loading, total]);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,6 +138,60 @@ export default function TracesPage() {
       ),
     },
     {
+      title: "状态",
+      dataIndex: "outcome",
+      width: 88,
+      render: (value: string | null, record) => (
+        <Tooltip title={record.error_summary || undefined}>
+          <Tag
+            color={outcomeColor(value)}
+            bordered={false}
+            style={{ marginInlineEnd: 0 }}
+          >
+            {outcomeLabel(value)}
+          </Tag>
+        </Tooltip>
+      ),
+    },
+    {
+      title: "Token / 调用",
+      dataIndex: "total_tokens",
+      width: 156,
+      render: (value: number, record) => {
+        const callSummary = [
+          record.models.length > 0 ? record.models.join(", ") : null,
+          record.tools.length > 0 ? `工具 ${record.tools.join(", ")}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <Tooltip
+            placement="topLeft"
+            title={
+              <div>
+                <div>
+                  输入 {formatNumber(record.input_tokens)} / 输出{" "}
+                  {formatNumber(record.output_tokens)}
+                </div>
+                {callSummary && <div>{callSummary}</div>}
+                {record.retry_count > 0 && <div>重试 {record.retry_count} 次</div>}
+                {record.error_summary && <div>失败原因：{record.error_summary}</div>}
+              </div>
+            }
+          >
+            <div className="cell-two-line">
+              <span className="mono-text" style={{ fontSize: 12 }}>
+                {value ? formatNumber(value) : "—"}
+              </span>
+              <span className="sub" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                {record.models[0] || (record.tools[0] ? `工具 ${record.tools[0]}` : "—")}
+              </span>
+            </div>
+          </Tooltip>
+        );
+      },
+    },
+    {
       title: "请求时间",
       dataIndex: "request_time",
       width: 196,
@@ -141,7 +203,7 @@ export default function TracesPage() {
           <span className="sub mono-text">
             {record.duration_ms !== null
               ? `耗时 ${formatDuration(record.duration_ms)}`
-              : record.outcome || ""}
+              : ""}
           </span>
         </div>
       ),
@@ -200,7 +262,11 @@ export default function TracesPage() {
         />
       )}
 
-      <Card className="table-card" styles={{ body: { padding: 0 } }}>
+      <Card
+        ref={containerRef}
+        className="table-card"
+        styles={{ body: { padding: 0 } }}
+      >
         <div className="table-toolbar">
           <Input.Search
             allowClear
@@ -237,7 +303,7 @@ export default function TracesPage() {
           dataSource={traces}
           loading={loading}
           tableLayout="fixed"
-          scroll={{ x: 1120 }}
+          scroll={{ x: 1360, y: scrollY }}
           locale={{
             emptyText: (
               <Empty

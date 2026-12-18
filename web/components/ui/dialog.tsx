@@ -39,7 +39,7 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 -translate-y-1/2",
-          "rounded-[18px] bg-canvas ring-1 ring-black/10 outline-none",
+          "rounded-[24px] bg-canvas shadow-[0_24px_64px_rgba(0,0,0,0.16)] ring-1 ring-black/10 outline-none",
           "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
           className,

@@ -10,10 +10,8 @@ import time
 from functools import lru_cache
 from typing import Any
 
-from opentelemetry.trace import Status, StatusCode
-
 from app.core.config import get_settings
-from app.core.telemetry import get_meter, get_tracer
+from app.core.telemetry import get_meter, get_tracer, record_span_error
 
 tracer = get_tracer(__name__)
 
@@ -57,8 +55,7 @@ def search_documents(
                 rerank_candidates=settings.retrieval_rerank_candidates,
             )
         except Exception as exc:
-            span.record_exception(exc)
-            span.set_status(Status(StatusCode.ERROR))
+            record_span_error(span, exc)
             counter.add(1, {"outcome": "error"})
             raise
         span.set_attribute("retrieval.hits", len(hits))

@@ -30,12 +30,12 @@ logger = logging.getLogger(__name__)
 
 def _prepare_in_session(
     payload: ChatRequest, token: str | None
-) -> tuple[int, str, list[dict[str, str]], str]:
+) -> tuple[int, str, list[dict[str, Any]], list[dict[str, Any]], str]:
     """WebSocket 没有请求级依赖注入，这里自己开一个短会话并校验 token。"""
     with get_session_factory()() as session:
         user = resolve_user(session, token)
-        conversation_id, title, history = _prepare(payload, session, user.id)
-        return conversation_id, title, history, user.id
+        conversation_id, title, history, attachments = _prepare(payload, session, user.id)
+        return conversation_id, title, history, attachments, user.id
 
 
 @router.websocket("/chat/ws")
@@ -52,7 +52,7 @@ async def chat_ws(websocket: WebSocket) -> None:
         return
 
     try:
-        conversation_id, title, history, user_id = await run_in_threadpool(
+        conversation_id, title, history, attachments, user_id = await run_in_threadpool(
             _prepare_in_session, payload, token
         )
     except Exception as exc:
@@ -72,6 +72,7 @@ async def chat_ws(websocket: WebSocket) -> None:
         top_k=payload.top_k,
         category=payload.category,
         user_id=user_id,
+        attachments=attachments,
     )
 
     def next_event() -> tuple[str, dict[str, Any]] | None:

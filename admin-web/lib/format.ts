@@ -69,3 +69,23 @@ export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
   return value.toLocaleString();
 }
+
+const OUTCOME_LABELS: Record<string, string> = {
+  done: "成功",
+  error: "失败",
+  interrupted: "中断",
+};
+
+/** 整轮结果的展示文案。 */
+export function outcomeLabel(value?: string | null): string {
+  if (!value) return "—";
+  return OUTCOME_LABELS[value] ?? value;
+}
+
+/** 整轮结果对应的 Tag 颜色。 */
+export function outcomeColor(value?: string | null): string {
+  if (value === "done") return "success";
+  if (value === "error") return "error";
+  if (value === "interrupted") return "warning";
+  return "default";
+}

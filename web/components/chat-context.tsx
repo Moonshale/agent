@@ -2,10 +2,17 @@
 
 import { createContext, use, type ReactNode } from "react";
 
-import type { Conversation, Message, ToolCall, Transport } from "@/lib/api";
+import type {
+  AttachmentMeta,
+  Conversation,
+  Message,
+  ToolCall,
+  Transport,
+} from "@/lib/api";
 
 /** 被 interrupt 拦下的工具调用，等用户允许/拒绝。 */
 export interface PendingConfirm {
+  runId: string;
   conversationId: number;
   calls: ToolCall[];
 }
@@ -19,6 +26,8 @@ export interface ChatState {
   messages: Message[];
   loading: boolean;
   sending: boolean;
+  /** 后台生成当前阶段提示（如“正在查询北京天气…”），正文输出中为空。 */
+  statusText: string | null;
   transport: Transport;
   /** 非空表示正在等人工确认，此时生成已暂停。 */
   pendingConfirm: PendingConfirm | null;
@@ -30,7 +39,7 @@ export interface ChatActions {
   create: () => void;
   rename: (id: number, title: string) => void;
   remove: (id: number) => void;
-  send: (text: string) => void;
+  send: (text: string, attachments?: AttachmentMeta[]) => void;
   /** 重发某条用户消息，追加一轮新问答。 */
   retry: (message: Message) => void;
   stop: () => void;

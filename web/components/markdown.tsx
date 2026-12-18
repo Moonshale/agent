@@ -42,7 +42,7 @@ const MARKDOWN_COMPONENTS: Components = {
     </a>
   ),
   blockquote: ({ children }) => (
-    <blockquote className="mb-3 border-l-2 border-hairline pl-4 text-ink-muted">
+    <blockquote className="mb-3 rounded-r-[14px] border-l-2 border-hairline bg-parchment/50 py-2 pl-4 pr-3 text-ink-muted">
       {children}
     </blockquote>
   ),
@@ -53,7 +53,7 @@ const MARKDOWN_COMPONENTS: Components = {
         className={
           isBlock
             ? "text-[13px]"
-            : "rounded-[6px] bg-parchment px-1.5 py-0.5 text-[15px]"
+            : "rounded-[8px] bg-parchment px-1.5 py-0.5 text-[15px]"
         }
       >
         {children}
@@ -61,12 +61,12 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   pre: ({ children }) => (
-    <pre className="mb-4 overflow-x-auto rounded-[12px] bg-parchment p-4 text-[13px] leading-6">
+    <pre className="mb-4 overflow-x-auto rounded-[16px] border border-hairline/70 bg-parchment p-4 text-[13px] leading-6">
       {children}
     </pre>
   ),
   table: ({ children }) => (
-    <div className="mb-4 overflow-x-auto rounded-[12px] border border-hairline">
+    <div className="mb-4 overflow-x-auto rounded-[16px] border border-hairline">
       <table className="w-full border-collapse text-left text-[14px]">
         {children}
       </table>

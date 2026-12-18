@@ -9,6 +9,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from app.core.config import get_settings
+from app.core.telemetry import record_span_error
 from app.db.trace_store import (
     TraceStoreExporter,
     init_trace_store,
@@ -78,6 +79,12 @@ def test_trace_store_and_admin_detail(client: TestClient, tmp_path) -> None:
         assert item["query"] == "什么是 RAG？"
         assert item["answer"] == "检索增强生成。"
         assert item["info_type"] == "通用问答"
+        # 列表行聚合 span 的 token / 模型 / 工具 / 重试与失败摘要
+        assert item["input_tokens"] == 11
+        assert item["output_tokens"] == 7
+        assert item["total_tokens"] == 18
+        assert item["retry_count"] == 0
+        assert item["error_summary"] is None
 
         detail = client.get(f"/api/v1/admin/traces/{trace_id}")
         assert detail.status_code == 200, detail.text
@@ -100,6 +107,9 @@ def test_trace_store_and_admin_detail(client: TestClient, tmp_path) -> None:
         assert root_span["input"] == ""
         assert root_span["output"] == ""
         assert root_span["raw_output"] == ""
+        assert body["total_tokens"] == 18
+        assert body["input_tokens"] == 11
+        assert body["output_tokens"] == 7
 
         missing = client.get("/api/v1/admin/traces/not-exist")
         assert missing.status_code == 404
@@ -235,6 +245,74 @@ def test_trace_detail_hides_db_and_transport_spans(client: TestClient, tmp_path)
         }
         recall = next(span for span in spans if span["name"] == "memory.recall")
         assert recall["parent_span_id"] == "1" * 16
+    finally:
+        provider.shutdown()
+        shutdown_trace_store()
+
+
+def test_trace_aggregates_model_tool_retry_and_error_summary(
+    client: TestClient, tmp_path
+) -> None:
+    db_path = tmp_path / "traces_agg.db"
+    trace_url = f"sqlite+pysqlite:///{db_path.as_posix()}"
+    settings = get_settings().model_copy(
+        update={"trace_db_enabled": True, "trace_database_url": trace_url}
+    )
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(TraceStoreExporter()))
+    tracer = provider.get_tracer("admin-agg-test")
+
+    try:
+        assert init_trace_store(settings) is True
+        with tracer.start_as_current_span("chat.turn") as root:
+            ctx = root.get_span_context()
+            trace_id = f"{ctx.trace_id:032x}"
+            record_trace_turn(
+                trace_id=trace_id,
+                query="北京天气",
+                answer="",
+                info_type="实时天气",
+                request_time=datetime.now(UTC),
+                outcome="error",
+                duration_ms=88.0,
+            )
+            with tracer.start_as_current_span("llm.call") as llm:
+                llm.set_attribute("llm.model", "deepseek-chat")
+                llm.set_attribute("llm.usage.input_tokens", 100)
+                llm.set_attribute("llm.usage.output_tokens", 20)
+                llm.set_attribute("llm.retry_count", 2)
+                llm.set_attribute("llm.retry_reasons", "APIConnectionError,APIConnectionError")
+            with tracer.start_as_current_span("tool.call") as tool:
+                tool.set_attribute("tool.name", "get_weather")
+                tool.set_attribute("tool.is_retry", True)
+                tool.set_attribute("tool.attempt", 2)
+                tool.set_attribute("tool.retry_reason", "previous_call_failed")
+            with tracer.start_as_current_span("llm.call") as failed:
+                failed.set_attribute("llm.model", "deepseek-chat")
+                record_span_error(failed, RuntimeError("上游限流"))
+
+        expected = {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+            "models": ["deepseek-chat"],
+            "tools": ["get_weather"],
+            "retry_count": 3,
+            "error_summary": "RuntimeError: 上游限流",
+        }
+        detail = client.get(f"/api/v1/admin/traces/{trace_id}")
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        for key, value in expected.items():
+            assert body[key] == value, key
+
+        listed = client.get("/api/v1/admin/traces")
+        assert listed.status_code == 200, listed.text
+        item = next(
+            row for row in listed.json()["items"] if row["trace_id"] == trace_id
+        )
+        for key, value in expected.items():
+            assert item[key] == value, key
     finally:
         provider.shutdown()
         shutdown_trace_store()

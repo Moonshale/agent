@@ -28,6 +28,7 @@ from app.db.log_store import init_log_store, shutdown_log_store
 from app.db.session import get_engine, init_db
 from app.db.trace_store import init_trace_store, shutdown_trace_store
 from app.services.agent import init_checkpointer
+from app.services.chat_runs import recover_orphan_runs, shutdown_runs
 
 
 @asynccontextmanager
@@ -41,9 +42,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await run_in_threadpool(init_trace_store, settings)
     await run_in_threadpool(init_db)
     await run_in_threadpool(init_checkpointer)
+    # 单进程后台线程不跨重启：把上次遗留的 running 任务标为失败，前端可重新提问
+    await run_in_threadpool(recover_orphan_runs)
     try:
         yield
     finally:
+        await run_in_threadpool(shutdown_runs)
         await run_in_threadpool(get_engine().dispose)
         force_flush_telemetry()
         await run_in_threadpool(shutdown_log_store)
@@ -69,7 +73,7 @@ def create_app() -> FastAPI:
             "http://localhost:3001",
             "http://127.0.0.1:3001",
         ],
-        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
         allow_methods=["*"],
         allow_headers=["*"],
         # 不缓存预检结果，避免改配置后浏览器仍复用旧的 Access-Control-Allow-Origin

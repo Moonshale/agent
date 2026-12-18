@@ -27,7 +27,7 @@ export const ConfirmCard = memo(function ConfirmCard({
   onReject,
 }: ConfirmCardProps) {
   return (
-    <div className="mb-3 rounded-[18px] border border-hairline bg-canvas p-4">
+    <div className="mb-3 rounded-[22px] border border-hairline bg-canvas p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
       <div className="flex items-start gap-2.5">
         <ShieldAlert size={16} strokeWidth={1.8} className="mt-0.5 shrink-0 text-action" />
         <div className="min-w-0">
@@ -40,14 +40,14 @@ export const ConfirmCard = memo(function ConfirmCard({
 
       <ul className="mt-3 space-y-2">
         {calls.map((call) => (
-          <li key={call.id} className="rounded-[12px] bg-parchment px-3 py-2">
+          <li key={call.id} className="rounded-[16px] bg-parchment/80 px-3.5 py-2.5">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-[13px] font-medium text-ink">
                 {TOOL_LABELS[call.name] ?? call.name}
               </span>
               <span className="font-mono text-[11px] text-ink-faint">{call.name}</span>
             </div>
-            <pre className="mt-1 max-h-32 overflow-auto text-[12px] leading-5 text-ink-muted">
+            <pre className="mt-1 max-h-32 overflow-auto rounded-[10px] text-[12px] leading-5 text-ink-muted">
               {JSON.stringify(call.args ?? {}, null, 2)}
             </pre>
           </li>

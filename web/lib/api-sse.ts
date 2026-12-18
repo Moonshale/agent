@@ -1,6 +1,7 @@
 import {
   API_BASE,
   getToken,
+  type ChatRequestBody,
   type Source,
   type StreamHandlers,
   type ToolCall,
@@ -21,12 +22,15 @@ export interface SseStream {
  * EventSource 只能发 GET、不能带请求体，也不需要手写 SSE 解析。
  */
 export function streamChatGet(
-  body: { message: string; conversation_id: number | null },
+  body: ChatRequestBody,
   handlers: StreamHandlers,
 ): SseStream {
   const params = new URLSearchParams({ message: body.message });
   if (body.conversation_id !== null) {
     params.set("conversation_id", String(body.conversation_id));
+  }
+  if (body.attachment_ids && body.attachment_ids.length > 0) {
+    params.set("attachment_ids", body.attachment_ids.join(","));
   }
   // EventSource 不能自定义请求头，令牌只能放查询参数
   const token = getToken();

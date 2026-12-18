@@ -22,7 +22,16 @@ _configured = False
 
 
 def reset_context_var(var: ContextVar[str], token: Token[str]) -> None:
-    var.reset(token)
+    """还原上下文变量。
+
+    生成器（如 SSE 流）可能在线程池的不同上下文里恢复执行，此时 token
+    与当前上下文不匹配，reset 会抛 ``ValueError: Token was created in a
+    different Context``；这里退化为清空，避免在收尾阶段报错。
+    """
+    try:
+        var.reset(token)
+    except ValueError:
+        var.set("")
 
 
 def build_log_payload(record: logging.LogRecord) -> dict[str, Any]:

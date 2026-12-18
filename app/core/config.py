@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # Agent 编排：知识库优先，未命中时联网搜索，最多循环轮数
     agent_max_loops: int = 5
     web_search_max_results: int = 5
+    # 模型调用失败后的重试次数（替代 SDK 隐式重试，重试过程写入 trace）
+    llm_max_retries: int = 2
 
     # 网络搜索：博查（Bocha）Web Search API
     bocha_api_key: SecretStr = SecretStr("")
@@ -73,8 +75,28 @@ class Settings(BaseSettings):
     qweather_api_key: SecretStr = SecretStr("")
     qweather_api_host: str = ""
 
-    # 上传
+    # 上传与多模态
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
+    image_max_upload_bytes: int = 10 * 1024 * 1024
+    file_max_upload_bytes: int = 20 * 1024 * 1024
+    # 图片归一化后的最长边（像素）与 JPEG 质量
+    image_max_side: int = 2048
+    image_jpeg_quality: int = 85
+    # 文档抽取文本的最大字符数，避免超长文档撑爆上下文
+    document_max_chars: int = 120000
+    # PDF 每页文本少于该字符数时视为扫描页，渲染成图片走视觉理解
+    pdf_vision_min_chars_per_page: int = 20
+    # 单次最多渲染成图片让视觉模型读取的 PDF 页数
+    pdf_vision_max_pages: int = 4
+    # 视觉理解：DeepSeek 的视觉模型与文本模型共用同一 API key / base_url
+    vision_enabled: bool = True
+    deepseek_vision_model: str = "deepseek-flash"
+    # 图片 detail 参数（low / high / auto），由模型接口透传
+    vision_detail: str = "auto"
+    # 一次对话最多发送给模型的图片数（含 PDF 页面截图与历史图片）
+    vision_max_images: int = 6
+    # 历史消息中保留原图的轮数，更早的图片只保留文字说明
+    vision_history_turns: int = 1
 
     # 认证：用户名密码登录后签发 JWT，前端在 Authorization 头里携带
     # 必填：从环境变量 JWT_SECRET 读取，缺失时启动即报错，避免误用弱默认值

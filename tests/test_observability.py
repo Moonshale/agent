@@ -12,11 +12,14 @@ from sqlalchemy import create_engine, text
 from app.core.config import get_settings
 from app.core.logging import JsonFormatter, request_id_var
 from app.core.telemetry import (
-    SPAN_IO_MAX_CHARS,
+    SPAN_ERROR_MESSAGE_ATTR,
+    SPAN_ERROR_TYPE_ATTR,
     SPAN_INPUT_ATTR,
+    SPAN_IO_MAX_CHARS,
     SPAN_OUTPUT_ATTR,
     SPAN_RAW_OUTPUT_ATTR,
     inject_trace_context,
+    record_span_error,
     set_span_io,
     use_trace_context,
 )
@@ -74,6 +77,23 @@ def test_set_span_io_truncates_long_text() -> None:
     assert attrs[SPAN_INPUT_ATTR].startswith("a" * SPAN_IO_MAX_CHARS)
     assert f"共 {SPAN_IO_MAX_CHARS + 5} 字" in attrs[SPAN_INPUT_ATTR]
     assert len(attrs[SPAN_INPUT_ATTR]) < SPAN_IO_MAX_CHARS + 30
+
+
+def test_record_span_error_writes_root_cause_to_status_and_attributes() -> None:
+    from opentelemetry.sdk.trace import TracerProvider
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer("observability-test")
+    with tracer.start_as_current_span("unit") as span:
+        record_span_error(span, ValueError("上游返回 500"))
+        attrs = dict(span.attributes or {})
+        status = span.status
+    provider.shutdown()
+
+    assert attrs[SPAN_ERROR_TYPE_ATTR] == "ValueError"
+    assert attrs[SPAN_ERROR_MESSAGE_ATTR] == "ValueError: 上游返回 500"
+    assert status.status_code.name == "ERROR"
+    assert status.description == "ValueError: 上游返回 500"
 
 
 def test_trace_context_roundtrip_across_threads() -> None:

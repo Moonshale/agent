@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
+import httpx
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.services import agent
@@ -408,3 +410,72 @@ def test_new_turn_resets_corrupted_checkpoint(monkeypatch) -> None:
     assert len(state_messages) == 5
     assert not any(getattr(m, "tool_calls", None) for m in state_messages)
     assert not any(isinstance(m, ToolMessage) for m in state_messages)
+
+
+def _span_exporter(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(agent, "tracer", provider.get_tracer("agent-retry-test"))
+    return exporter, provider
+
+
+def test_call_llm_retries_transient_errors_and_records_retry(monkeypatch) -> None:
+    """连接类异常会显式重试，重试次数与原因写入 llm.call span。"""
+    from openai import APIConnectionError
+
+    class FlakyLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def invoke(self, messages: list[Any]) -> AIMessage:
+            self.calls += 1
+            if self.calls < 3:
+                raise APIConnectionError(
+                    request=httpx.Request("POST", "https://api.deepseek.com/chat/completions")
+                )
+            return AIMessage(content="重试成功")
+
+    flaky = FlakyLLM()
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: flaky)
+    exporter, provider = _span_exporter(monkeypatch)
+
+    response = agent._call_llm([HumanMessage(content="你好")], with_tools=True, node="agent")
+    provider.shutdown()
+
+    assert response.content == "重试成功"
+    assert flaky.calls == 3
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    attrs = dict(spans[0].attributes or {})
+    assert attrs["llm.attempt_count"] == 3
+    assert attrs["llm.retry_count"] == 2
+    assert attrs["llm.retry_reasons"] == "APIConnectionError,APIConnectionError"
+    assert spans[0].status.status_code.name != "ERROR"
+
+
+def test_call_llm_failure_records_error_root_cause(monkeypatch) -> None:
+    """不可重试异常立即失败，并把错误类型/消息写入 span 属性与输出。"""
+
+    class BoomLLM:
+        def invoke(self, messages: list[Any]) -> AIMessage:
+            raise ValueError("bad request")
+
+    monkeypatch.setattr(agent, "get_llm_with_tools", lambda: BoomLLM())
+    exporter, provider = _span_exporter(monkeypatch)
+
+    with pytest.raises(ValueError, match="bad request"):
+        agent._call_llm([HumanMessage(content="你好")], with_tools=True, node="agent")
+    provider.shutdown()
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    attrs = dict(spans[0].attributes or {})
+    assert spans[0].status.status_code.name == "ERROR"
+    assert attrs["error.type"] == "ValueError"
+    assert attrs["error.message"] == "ValueError: bad request"
+    assert "模型调用失败" in attrs["span.output"]

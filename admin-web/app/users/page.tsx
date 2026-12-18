@@ -23,6 +23,7 @@ import {
 
 import { listUsers, type AdminUser } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { useTableScrollY } from "@/lib/use-table-scroll";
 
 const PAGE_SIZE = 20;
 const { Text, Title } = Typography;
@@ -36,6 +37,7 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const { containerRef, scrollY } = useTableScrollY([error, loading, total]);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,7 +183,11 @@ export default function UsersPage() {
         />
       )}
 
-      <Card className="table-card" styles={{ body: { padding: 0 } }}>
+      <Card
+        ref={containerRef}
+        className="table-card"
+        styles={{ body: { padding: 0 } }}
+      >
         <div className="table-toolbar">
           <Input.Search
             allowClear
@@ -217,7 +223,7 @@ export default function UsersPage() {
           columns={columns}
           dataSource={users}
           loading={loading}
-          scroll={{ x: 760 }}
+          scroll={{ x: 760, y: scrollY }}
           locale={{
             emptyText: (
               <Empty

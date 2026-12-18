@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.chat import ChatRunOut
+
 
 class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
@@ -24,6 +26,7 @@ class MessageOut(BaseModel):
     role: str
     content: str
     sources: list[dict[str, Any]] | None = None
+    attachments: list[dict[str, Any]] | None = None
     created_at: datetime
 
 
@@ -39,3 +42,5 @@ class ConversationOut(BaseModel):
 
 class ConversationDetail(ConversationOut):
     messages: list[MessageOut] = []
+    # 该会话当前正在生成或等待人工确认的任务；没有则为空
+    active_run: ChatRunOut | None = None

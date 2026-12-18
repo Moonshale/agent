@@ -1,7 +1,7 @@
 import { friendlyErrorMessage, friendlyHttpError, toRequestError } from "./errors";
 
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
+// 默认同源走 Next rewrites 代理；需要直连后端时再设置 NEXT_PUBLIC_API_BASE
+export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
 const TOKEN_KEY = "agent.token.v1";
 
@@ -47,11 +47,30 @@ export interface Source {
   text: string;
 }
 
+export interface AttachmentMeta {
+  id: number;
+  kind: "image" | "file" | string;
+  filename: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  page_count: number | null;
+  has_text?: boolean;
+  has_page_images?: boolean;
+}
+
+/** 上传接口返回值：附件元信息 + 服务端抽取的文本预览。 */
+export interface UploadResult extends AttachmentMeta {
+  text_preview: string | null;
+}
+
 export interface Message {
   id: number;
   role: Role;
   content: string;
   sources: Source[] | null;
+  attachments?: AttachmentMeta[] | null;
   created_at: string;
 }
 
@@ -66,6 +85,25 @@ export interface Conversation {
 
 export interface ConversationDetail extends Conversation {
   messages: Message[];
+  /** 该会话当前进行中的后台任务（生成中或等待确认），没有则为 null。 */
+  active_run?: ChatRun | null;
+}
+
+/** 后台生成任务，与后端 ChatRunOut 一致。 */
+export interface ChatRun {
+  run_id: string;
+  conversation_id: number;
+  /** running | waiting_confirm | done | failed | cancelled */
+  status: string;
+  /** initial | resume */
+  phase: string;
+  partial_answer: string;
+  sources: Source[] | null;
+  pending: PendingConfirmPayload | null;
+  error: string | null;
+  /** 当前阶段进度提示（工具执行/整理结果中），正文恢复输出后为空。 */
+  status_text?: string | null;
+  last_seq: number;
 }
 
 /** 会话记忆模式，与后端 MemoryMode 一致。 */
@@ -171,6 +209,68 @@ export const api = {
   clearMemories: () => request<void>("/api/v1/memories", { method: "DELETE" }),
 };
 
+/** 上传图片或文档（multipart），成功后拿到附件 id 用于发送消息。 */
+export async function uploadAttachment(file: File): Promise<UploadResult> {
+  const form = new FormData();
+  form.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/files/upload`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    });
+  } catch (error) {
+    throw toRequestError(error);
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const detail = friendlyHttpError(response.status, body?.detail);
+    if (response.status === 401) clearToken();
+    throw new Error(detail);
+  }
+  return response.json() as Promise<UploadResult>;
+}
+
+const attachmentUrls = new Map<number, string>();
+const attachmentRequests = new Map<number, Promise<string>>();
+
+/** 带登录态拉取附件内容并转成 blob URL；同一附件在页面内只下载一次。 */
+export function getAttachmentUrl(id: number): Promise<string> {
+  const cached = attachmentUrls.get(id);
+  if (cached) return Promise.resolve(cached);
+  const inflight = attachmentRequests.get(id);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/api/v1/files/${id}`, {
+        headers: authHeaders(),
+      });
+    } catch (error) {
+      throw toRequestError(error);
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(friendlyHttpError(response.status, body?.detail));
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    attachmentUrls.set(id, url);
+    return url;
+  })();
+  attachmentRequests.set(id, task);
+  task.catch(() => attachmentRequests.delete(id));
+  return task;
+}
+
+/** 在新标签页打开附件（图片预览 / 文档下载由浏览器决定）。 */
+export async function openAttachment(id: number): Promise<void> {
+  const url = await getAttachmentUrl(id);
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export interface StreamHandlers {
   onStart?: (data: { conversation_id: number; title: string }) => void;
   onSources?: (sources: Source[]) => void;
@@ -195,8 +295,14 @@ export interface PendingConfirmPayload {
 }
 
 /** 调后端 SSE 接口；事件：start → sources → delta* → done（出错为 error）。 */
+export interface ChatRequestBody {
+  message: string;
+  conversation_id: number | null;
+  attachment_ids?: number[];
+}
+
 export async function streamChat(
-  body: { message: string; conversation_id: number | null },
+  body: ChatRequestBody,
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -310,5 +416,142 @@ function dispatchEvent(raw: string, handlers: StreamHandlers) {
         friendlyErrorMessage(data.message, "生成失败，请稍后重试"),
       );
       break;
+  }
+}
+
+/** 后台任务事件回调；事件帧里的 data 额外带 seq，用于去重续传。 */
+export interface RunEventHandlers {
+  onStart?: (data: { conversation_id: number; title: string }) => void;
+  onSources?: (sources: Source[]) => void;
+  onStatus?: (text: string) => void;
+  onDelta?: (text: string) => void;
+  onInterrupt?: (data: PendingConfirmPayload) => void;
+  onDone?: (data: { conversation_id: number; sources: Source[] }) => void;
+  onError?: (message: string) => void;
+  onCancelled?: () => void;
+}
+
+/** 创建后台生成任务：后端落用户消息后立即返回，生成在后台线程继续。 */
+export function createChatRun(body: ChatRequestBody): Promise<ChatRun> {
+  return request<ChatRun>("/api/v1/chat/runs", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getChatRun(runId: string): Promise<ChatRun> {
+  return request<ChatRun>(`/api/v1/chat/runs/${encodeURIComponent(runId)}`);
+}
+
+/** 人工确认后继续同一个 run，返回最新状态供前端从 last_seq 续订。 */
+export function resumeChatRun(runId: string, approved: boolean): Promise<ChatRun> {
+  return request<ChatRun>(`/api/v1/chat/runs/${encodeURIComponent(runId)}/resume`, {
+    method: "POST",
+    body: JSON.stringify({ approved }),
+  });
+}
+
+/** 取消后台任务；取消后后端不再生成，已生成部分保留在 run 上。 */
+export function cancelChatRun(runId: string): Promise<ChatRun> {
+  return request<ChatRun>(`/api/v1/chat/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+/**
+ * 订阅后台任务事件（SSE）：先回放 seq > afterSeq 的历史事件，再等待新事件。
+ * 断开连接只结束订阅（由 signal.abort 触发），不会取消后端任务。
+ */
+export async function subscribeChatRun(
+  runId: string,
+  afterSeq: number,
+  handlers: RunEventHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE}/api/v1/chat/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}`,
+      {
+        headers: { Accept: "text/event-stream", ...authHeaders() },
+        signal,
+      },
+    );
+  } catch (error) {
+    throw toRequestError(error);
+  }
+
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => null);
+    const detail = friendlyHttpError(response.status, body?.detail);
+    if (response.status === 401) clearToken();
+    throw new Error(detail);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let lastSeq = afterSeq;
+
+  const handleBlock = (raw: string) => {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+
+    const data = JSON.parse(dataLines.join("\n"));
+    if (typeof data.seq === "number") {
+      if (data.seq <= lastSeq) return;
+      lastSeq = data.seq;
+    }
+    switch (event) {
+      case "start":
+        handlers.onStart?.(data);
+        break;
+      case "sources":
+        handlers.onSources?.(data.sources ?? []);
+        break;
+      case "status":
+        handlers.onStatus?.(data.text ?? "");
+        break;
+      case "delta":
+        handlers.onDelta?.(data.text ?? "");
+        break;
+      case "interrupt":
+        handlers.onInterrupt?.({
+          action: data.action ?? "tool_confirm",
+          calls: data.calls ?? [],
+        });
+        break;
+      case "done":
+        handlers.onDone?.(data);
+        break;
+      case "error":
+        handlers.onError?.(
+          friendlyErrorMessage(data.message, "生成失败，请稍后重试"),
+        );
+        break;
+      case "cancelled":
+        handlers.onCancelled?.();
+        break;
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      handleBlock(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+    }
   }
 }

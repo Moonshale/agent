@@ -10,12 +10,19 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.exceptions import NotFoundError
+from app.models.chat_run import ChatRun
 from app.models.conversation import Conversation
 from app.schemas.conversation import (
     ConversationCreate,
     ConversationDetail,
     ConversationOut,
     ConversationUpdate,
+)
+from app.services.chat_runs import (
+    ACTIVE_STATUSES,
+    cancel_run,
+    latest_active_run,
+    run_to_schema,
 )
 
 router = APIRouter()
@@ -66,8 +73,13 @@ def list_conversations(
 @router.get("/{conversation_id}", response_model=ConversationDetail)
 def get_conversation(
     conversation_id: int, db: DbSession, user: CurrentUser
-) -> Conversation:
-    return _owned(db, conversation_id, user.id)
+) -> ConversationDetail:
+    conversation = _owned(db, conversation_id, user.id)
+    detail = ConversationDetail.model_validate(conversation)
+    active = latest_active_run(db, conversation_id, user.id)
+    if active is not None:
+        detail.active_run = run_to_schema(active)
+    return detail
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
@@ -88,5 +100,17 @@ def update_conversation(
 @router.delete("/{conversation_id}", status_code=204)
 def delete_conversation(conversation_id: int, db: DbSession, user: CurrentUser) -> None:
     conversation = _owned(db, conversation_id, user.id)
+    # 先取消进行中的后台任务，避免删除后 worker 仍在写事件
+    active_runs = list(
+        db.scalars(
+            select(ChatRun).where(
+                ChatRun.conversation_id == conversation_id,
+                ChatRun.status.in_(ACTIVE_STATUSES),
+            )
+        ).all()
+    )
+    for run in active_runs:
+        cancel_run(run_id=run.id, user_id=user.id)
+    db.expire_all()
     db.delete(conversation)
     db.commit()

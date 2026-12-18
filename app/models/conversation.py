@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.chat_run import ChatRun
     from app.models.conversation_memory import ConversationMemory
     from app.models.message import Message
 
@@ -35,4 +36,8 @@ class Conversation(TimestampMixin, Base):
         back_populates="conversation",
         cascade="all, delete-orphan",
         uselist=False,
+    )
+    runs: Mapped[list[ChatRun]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
     )

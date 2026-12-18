@@ -64,8 +64,14 @@ def estimate_tokens(text: str) -> int:
     return max(1, math.ceil(len(text) / 2))
 
 
-def _as_history(rows: list[Message]) -> list[dict[str, str]]:
-    return [{"role": row.role, "content": row.content} for row in rows]
+def _as_history(rows: list[Message]) -> list[dict[str, Any]]:
+    history: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = {"role": row.role, "content": row.content}
+        if row.attachments:
+            item["attachments"] = row.attachments
+        history.append(item)
+    return history
 
 
 def _token_window(rows: list[Message], max_tokens: int) -> list[Message]:
@@ -124,7 +130,7 @@ def _refresh_summary(db: Session, conversation_id: int, rows: list[Message]) -> 
 
 def build_history(
     db: Session, conversation_id: int, *, user_id: str = DEFAULT_USER_ID
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """按当前记忆模式返回要带给模型的历史消息（不含本轮问题）。"""
     config = get_app_settings(db, user_id)
     rows = list(
@@ -147,7 +153,7 @@ def build_history(
     recent = rows[-window:] if window > 0 else []
     summary = _refresh_summary(db, conversation_id, older)
 
-    history: list[dict[str, str]] = []
+    history: list[dict[str, Any]] = []
     if summary:
         history.append(
             {

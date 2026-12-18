@@ -23,5 +23,7 @@ class Message(TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    # 本轮携带的图片/文件快照（id、kind、filename、mime、size 等），供历史展示与追溯
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")

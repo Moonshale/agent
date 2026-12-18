@@ -63,7 +63,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-parchment px-4">
-      <div className="w-full max-w-[380px] rounded-[18px] border border-hairline bg-canvas p-7">
+      <div className="w-full max-w-[380px] rounded-[24px] border border-hairline bg-canvas p-7 shadow-[0_16px_48px_rgba(0,0,0,0.08)]">
         <h1 className="text-[22px] font-semibold text-ink">
           {isRegister ? "注册账号" : "登录"}
         </h1>

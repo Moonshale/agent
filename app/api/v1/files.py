@@ -1,43 +1,59 @@
-"""文件上传接口。"""
+"""文件上传与下载接口：支持图片与常见文档，全部要求登录并按用户隔离。"""
 
 from __future__ import annotations
 
-import uuid
-from pathlib import Path
-
 from fastapi import APIRouter, File, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import select
 
-from app.api.deps import CurrentUser
-from app.core.config import get_settings
-from app.core.exceptions import BadRequestError
+from app.api.deps import CurrentUser, DbSession
+from app.core.exceptions import NotFoundError
+from app.models.attachment import Attachment
 from app.schemas.chat import UploadOut
-from app.services.pdf import extract_text
+from app.services import attachments as attachment_service
 
 router = APIRouter()
 
-ALLOWED_SUFFIXES = {".pdf", ".txt", ".md"}
-PREVIEW_CHARS = 500
-
 
 @router.post("/upload", response_model=UploadOut)
-def upload_file(user: CurrentUser, file: UploadFile = File(...)) -> UploadOut:
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED_SUFFIXES:
-        raise BadRequestError(f"不支持的文件类型：{suffix or '未知'}")
-
-    upload_dir = get_settings().upload_dir
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored = upload_dir / f"{uuid.uuid4().hex}{suffix}"
-
-    size = 0
-    with stored.open("wb") as fh:
-        while chunk := file.file.read(1024 * 1024):
-            fh.write(chunk)
-            size += len(chunk)
-
-    preview = (
-        extract_text(stored)
-        if suffix == ".pdf"
-        else stored.read_text(encoding="utf-8", errors="ignore")
+def upload_file(
+    user: CurrentUser, db: DbSession, file: UploadFile = File(...)
+) -> UploadOut:
+    """上传图片或文档：图片会归一化，文档会提取文本，扫描版 PDF 会渲染页面图。"""
+    attachment = attachment_service.save_upload(db, file=file, user_id=user.id)
+    return UploadOut(
+        id=attachment.id,
+        kind=attachment.kind,
+        filename=attachment.filename,
+        mime=attachment.mime,
+        size=attachment.size,
+        width=attachment.width,
+        height=attachment.height,
+        page_count=attachment.page_count,
+        has_text=bool(attachment.extracted_text),
+        has_page_images=bool(attachment.page_images),
+        text_preview=attachment_service.preview_text(attachment),
     )
-    return UploadOut(filename=stored.name, size=size, text_preview=preview[:PREVIEW_CHARS] or None)
+
+
+@router.get("/{attachment_id}")
+def download_file(
+    attachment_id: int, db: DbSession, user: CurrentUser
+) -> FileResponse:
+    """取附件原文件/归一化图片；只能取自己的附件。"""
+    attachment = db.scalars(
+        select(Attachment).where(
+            Attachment.id == attachment_id, Attachment.user_id == user.id
+        )
+    ).first()
+    if attachment is None:
+        raise NotFoundError("附件不存在")
+    path = attachment_service.resolve_path(attachment.storage_path)
+    if not path.is_file():
+        raise NotFoundError("附件文件不存在")
+    return FileResponse(
+        path,
+        media_type=attachment.mime,
+        filename=attachment.filename,
+        content_disposition_type="inline",
+    )

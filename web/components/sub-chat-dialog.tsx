@@ -50,8 +50,8 @@ export function SubChatDialog({ request, onClose }: SubChatDialogProps) {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex h-[min(620px,80vh)] w-[min(680px,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-hairline px-5 py-3.5">
+      <DialogContent className="flex h-[min(620px,80vh)] w-[min(680px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[24px] p-0">
+        <DialogHeader className="shrink-0 border-b border-hairline px-6 py-4">
           <DialogTitle className="text-[14px] font-semibold text-ink">
             {request?.conversation?.title ?? "新建子会话"}
           </DialogTitle>
@@ -293,7 +293,7 @@ function SubChat({ request }: { request: SubChatRequest }) {
         )}
       </div>
 
-      <div className="shrink-0 border-t border-hairline px-5 py-3">
+      <div className="shrink-0 border-t border-hairline px-4 py-3">
         {pending ? (
           <ConfirmCard
             calls={pending.calls}
@@ -302,7 +302,7 @@ function SubChat({ request }: { request: SubChatRequest }) {
             onReject={() => void decide(false)}
           />
         ) : null}
-        <div className="flex items-end gap-2 rounded-[22px] border border-hairline bg-canvas px-3 py-2 transition-colors focus-within:border-action-focus focus-within:ring-2 focus-within:ring-action-focus/20">
+        <div className="flex items-end gap-2 rounded-[24px] border border-hairline bg-canvas px-3 py-2 shadow-[0_6px_20px_rgba(0,0,0,0.06)] transition-colors focus-within:border-action-focus focus-within:ring-2 focus-within:ring-action-focus/20">
           <Textarea
             ref={textareaRef}
             value={text}

@@ -5,6 +5,7 @@
     start → sources → delta… → done
                        └─ 需要人工确认时：sources → interrupt（本轮流结束）
     resume（允许/拒绝）→ sources → delta… → done（或再次 interrupt）
+    工具执行/整理结果期间会插入 status 事件，告诉前端后台仍在工作。
 """
 
 from __future__ import annotations
@@ -12,29 +13,32 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
 from opentelemetry import trace
-from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.context import Context
+from opentelemetry.trace import Span
 from sqlalchemy import select
 
 from app.core.exceptions import user_facing_message
-from app.core.logging import reset_context_var, user_id_var
+from app.core.logging import user_id_var
 from app.core.telemetry import (
     get_meter,
     get_tracer,
     inject_trace_context,
-    use_trace_context,
+    record_span_error,
+    set_span_io,
+    trace_context_from_carrier,
 )
 from app.db.session import get_session_factory
 from app.db.trace_store import record_trace_turn
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.services.agent import (
+    StatusFrame,
     checkpointer_available,
     format_sources,
     get_turn_trace_context,
@@ -47,7 +51,8 @@ logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
 
 STREAM_HEADERS = {
-    "Cache-Control": "no-cache",
+    # no-transform 让 Next 代理等中间层跳过 gzip，避免 SSE 被压缩缓冲
+    "Cache-Control": "no-cache, no-transform",
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
@@ -62,8 +67,92 @@ def _instruments() -> tuple[Any, Any]:
     )
 
 
-@contextmanager
-def _chat_turn_span(
+def _format_turn_input(
+    *,
+    conversation_id: int,
+    message: str = "",
+    top_k: int | None = None,
+    category: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    approved: bool | None = None,
+) -> str:
+    """拼出请求节点的入参摘要，避免把长文本附件内容整段塞进 span。"""
+    lines: list[str] = []
+    if message:
+        lines.append(f"问题：{message}")
+    if approved is not None:
+        lines.append(f"人工确认：{'允许' if approved else '拒绝'}")
+    params = [f"conversation_id={conversation_id}"]
+    if top_k is not None:
+        params.append(f"top_k={top_k}")
+    if category:
+        params.append(f"category={category}")
+    if attachments:
+        names = "、".join(
+            f"{item.get('filename') or item.get('id')}({item.get('kind', 'file')})"
+            for item in attachments
+        )
+        params.append(f"attachments=[{names}]")
+    lines.append("参数：" + ", ".join(params))
+    return "\n".join(lines)
+
+
+def _set_turn_io(
+    span: Span,
+    request_span: Span | None,
+    *,
+    input_text: str | None = None,
+    output_text: str | None = None,
+) -> None:
+    """同时给 ``chat.turn`` 与 HTTP 请求根节点记录输入/输出。"""
+    targets = (span,) if request_span is None else (span, request_span)
+    for target in targets:
+        if target.is_recording():
+            set_span_io(target, input_text=input_text, output_text=output_text)
+
+
+def _iter_in_turn_scope(
+    events: Iterator[tuple[str, dict[str, Any]]],
+    *,
+    span: Span,
+    user_id: str,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """逐次推进事件生成器，并在同一次同步调用内绑定 span 与 user_id。
+
+    Starlette 会把同步生成器的每次 ``next()`` 放到线程池的不同 Context 副本里执行；
+    若跨 yield 持有 ContextVar Token，收尾时 reset 会抛
+    ``ValueError: Token was created in a different Context``。这里每次推进都重新
+    进入 span/user_id 作用域并在同一个 ``next()`` 内还原。
+    """
+    try:
+        while True:
+            user_token = user_id_var.set(user_id)
+            span_scope = trace.use_span(
+                span,
+                end_on_exit=False,
+                record_exception=False,
+                set_status_on_exception=False,
+            )
+            span_scope.__enter__()
+            finished = False
+            try:
+                try:
+                    item = next(events)
+                except StopIteration:
+                    finished = True
+                    item = None
+            finally:
+                span_scope.__exit__(None, None, None)
+                user_id_var.reset(user_token)
+            if finished:
+                return
+            yield item
+    finally:
+        events.close()
+
+
+def _chat_turn_events(
+    build: Callable[[Span], Iterator[tuple[str, dict[str, Any]]]],
     *,
     conversation_id: int,
     user_id: str,
@@ -71,28 +160,36 @@ def _chat_turn_span(
     top_k: int | None = None,
     category: str | None = None,
     approved: bool | None = None,
-) -> Iterator[Span]:
-    """包住整轮 SSE 流（含线程池生成器），把用户上下文与耗时收敛到同一 span。"""
+    parent_context: Context | None = None,
+    input_text: str | None = None,
+    request_span: Span | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """包住整轮 SSE 流，把用户上下文、耗时与子 span 收敛到同一个 ``chat.turn``。"""
     counter, duration = _instruments()
-    with tracer.start_as_current_span("chat.turn") as span:
-        span.set_attribute("chat.phase", phase)
-        span.set_attribute("chat.conversation_id", conversation_id)
-        span.set_attribute("enduser.id", user_id)
-        if top_k is not None:
-            span.set_attribute("chat.top_k", top_k)
-        if category:
-            span.set_attribute("chat.category", category)
-        if approved is not None:
-            span.set_attribute("chat.approved", approved)
-        token = user_id_var.set(user_id)
-        started = time.perf_counter()
-        try:
-            yield span
-        finally:
-            reset_context_var(user_id_var, token)
-            attributes = {"phase": phase}
-            counter.add(1, attributes)
-            duration.record(time.perf_counter() - started, attributes)
+    span = (
+        tracer.start_span("chat.turn")
+        if parent_context is None
+        else tracer.start_span("chat.turn", context=parent_context)
+    )
+    span.set_attribute("chat.phase", phase)
+    span.set_attribute("chat.conversation_id", conversation_id)
+    span.set_attribute("enduser.id", user_id)
+    if top_k is not None:
+        span.set_attribute("chat.top_k", top_k)
+    if category:
+        span.set_attribute("chat.category", category)
+    if approved is not None:
+        span.set_attribute("chat.approved", approved)
+    if input_text is not None:
+        _set_turn_io(span, request_span, input_text=input_text)
+    started = time.perf_counter()
+    try:
+        yield from _iter_in_turn_scope(build(span), span=span, user_id=user_id)
+    finally:
+        span.end()
+        attributes = {"phase": phase}
+        counter.add(1, attributes)
+        duration.record(time.perf_counter() - started, attributes)
 
 
 def sse(event: str, data: dict[str, Any]) -> str:
@@ -182,7 +279,7 @@ def _record_turn_trace(
 
 
 def _iter_frames(
-    frames: Iterator[tuple[str, list[dict[str, Any]]]],
+    frames: Iterator[tuple[str, list[dict[str, Any]]] | StatusFrame],
     *,
     conversation_id: int,
     interrupts: list[dict[str, Any]],
@@ -190,6 +287,7 @@ def _iter_frames(
     user_id: str,
     category: str | None = None,
     turn_started_ns: int | None = None,
+    request_span: Span | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """把 ``(累计答案, 来源)`` 序列转成事件，并在结束时落库。"""
     parts: list[str] = []
@@ -198,7 +296,12 @@ def _iter_frames(
     span = trace.get_current_span()
 
     try:
-        for partial, hits in frames:
+        for frame in frames:
+            if isinstance(frame, StatusFrame):
+                yield "status", {"text": frame.text}
+                continue
+
+            partial, hits = frame
             if not sent_sources:
                 sources = format_sources(hits)
                 span.set_attribute("chat.sources", len(sources))
@@ -210,10 +313,17 @@ def _iter_frames(
                 parts.append(delta)
                 yield "delta", {"text": delta}
     except Exception as exc:
-        span.record_exception(exc)
-        span.set_status(Status(StatusCode.ERROR))
+        record_span_error(span, exc)
         span.set_attribute("chat.outcome", "error")
         span.set_attribute("chat.error_type", type(exc).__name__)
+        _set_turn_io(
+            span,
+            request_span,
+            output_text=(
+                f"生成失败：{user_facing_message(exc)}"
+                f"（{type(exc).__name__}: {exc}）"
+            ),
+        )
         logger.warning(
             "chat turn failed",
             extra={
@@ -243,6 +353,16 @@ def _iter_frames(
         payload = interrupts[0]
         span.set_attribute("chat.outcome", "interrupted")
         span.set_attribute("chat.interrupted", True)
+        calls = payload.get("calls") or []
+        call_lines = [
+            f"- {call.get('name')}({json.dumps(call.get('args') or {}, ensure_ascii=False)})"
+            for call in calls
+        ]
+        _set_turn_io(
+            span,
+            request_span,
+            output_text="等待人工确认：" + ("\n" + "\n".join(call_lines) if call_lines else ""),
+        )
         logger.debug(
             "chat turn interrupted",
             extra={
@@ -269,6 +389,7 @@ def _iter_frames(
     span.set_attribute("chat.outcome", "done")
     span.set_attribute("chat.interrupted", False)
     span.set_attribute("chat.answer_chars", len(answer))
+    _set_turn_io(span, request_span, output_text=answer)
     _record_turn_trace(
         span,
         conversation_id=conversation_id,
@@ -299,24 +420,23 @@ def iter_events(
     conversation_id: int,
     title: str,
     message: str,
-    history: list[dict[str, str]],
+    history: list[dict[str, Any]],
     top_k: int | None,
     category: str | None,
     user_id: str,
+    attachments: list[dict[str, Any]] | None = None,
+    request_span: Span | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """产出 ``(事件名, 数据)``，供 SSE 与 WebSocket 两种传输复用。"""
-    with _chat_turn_span(
-        conversation_id=conversation_id,
-        user_id=user_id,
-        phase="initial",
-        top_k=top_k,
-        category=category,
-    ) as span:
+
+    def build(span: Span) -> Iterator[tuple[str, dict[str, Any]]]:
         yield "start", {"conversation_id": conversation_id, "title": title}
 
         # 本轮 trace 上下文与起始时间随检查点保存，人工确认后 resume 复用同一条 trace
         carrier = inject_trace_context()
-        started_ns = span.start_time if isinstance(getattr(span, "start_time", None), int) else None
+        started_ns = (
+            span.start_time if isinstance(getattr(span, "start_time", None), int) else None
+        )
 
         interrupts: list[dict[str, Any]] = []
         frames = stream_answer(
@@ -324,11 +444,13 @@ def iter_events(
             history=history,
             top_k=top_k,
             category=category,
+            attachments=attachments,
             # 没有 Postgres 就没有检查点，退化成「问完即走」的普通图
             thread_id=thread_id_for(conversation_id) if checkpointer_available() else None,
             on_interrupt=interrupts.append,
             trace_context=carrier,
             turn_started_ns=started_ns,
+            emit_status=True,
         )
         yield from _iter_frames(
             frames,
@@ -338,11 +460,33 @@ def iter_events(
             user_id=user_id,
             category=category,
             turn_started_ns=started_ns,
+            request_span=request_span,
         )
+
+    yield from _chat_turn_events(
+        build,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        phase="initial",
+        top_k=top_k,
+        category=category,
+        input_text=_format_turn_input(
+            conversation_id=conversation_id,
+            message=message,
+            top_k=top_k,
+            category=category,
+            attachments=attachments,
+        ),
+        request_span=request_span,
+    )
 
 
 def iter_resume_events(
-    *, conversation_id: int, approved: bool, user_id: str
+    *,
+    conversation_id: int,
+    approved: bool,
+    user_id: str,
+    request_span: Span | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """人工确认后继续同一条线程，事件序列与首轮一致。"""
     thread_id = thread_id_for(conversation_id)
@@ -351,18 +495,13 @@ def iter_resume_events(
     started_ns = turn.get("started_ns") if turn else None
     category = turn.get("category") if turn else None
 
-    with use_trace_context(carrier), _chat_turn_span(
-        conversation_id=conversation_id,
-        user_id=user_id,
-        phase="resume",
-        approved=approved,
-        category=category,
-    ):
+    def build(span: Span) -> Iterator[tuple[str, dict[str, Any]]]:
         interrupts: list[dict[str, Any]] = []
         frames = resume_answer(
             thread_id=thread_id,
             approved=approved,
             on_interrupt=interrupts.append,
+            emit_status=True,
         )
         yield from _iter_frames(
             frames,
@@ -371,7 +510,25 @@ def iter_resume_events(
             user_id=user_id,
             category=category,
             turn_started_ns=started_ns,
+            request_span=request_span,
         )
+
+    yield from _chat_turn_events(
+        build,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        phase="resume",
+        approved=approved,
+        category=category,
+        parent_context=trace_context_from_carrier(carrier),
+        input_text=_format_turn_input(
+            conversation_id=conversation_id,
+            message=_latest_user_message(conversation_id),
+            category=category,
+            approved=approved,
+        ),
+        request_span=request_span,
+    )
 
 
 def stream_events(
@@ -379,10 +536,12 @@ def stream_events(
     conversation_id: int,
     title: str,
     message: str,
-    history: list[dict[str, str]],
+    history: list[dict[str, Any]],
     top_k: int | None,
     category: str | None,
     user_id: str,
+    attachments: list[dict[str, Any]] | None = None,
+    request_span: Span | None = None,
 ) -> Iterator[str]:
     """把事件序列编码成 SSE 文本帧（POST / GET 共用）。"""
     for event, data in iter_events(
@@ -393,15 +552,24 @@ def stream_events(
         top_k=top_k,
         category=category,
         user_id=user_id,
+        attachments=attachments,
+        request_span=request_span,
     ):
         yield sse(event, data)
 
 
 def stream_resume_events(
-    *, conversation_id: int, approved: bool, user_id: str
+    *,
+    conversation_id: int,
+    approved: bool,
+    user_id: str,
+    request_span: Span | None = None,
 ) -> Iterator[str]:
     """把确认后的续跑事件编码成 SSE 文本帧。"""
     for event, data in iter_resume_events(
-        conversation_id=conversation_id, approved=approved, user_id=user_id
+        conversation_id=conversation_id,
+        approved=approved,
+        user_id=user_id,
+        request_span=request_span,
     ):
         yield sse(event, data)

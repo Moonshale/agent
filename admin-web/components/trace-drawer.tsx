@@ -16,6 +16,7 @@ import {
   Flex,
   Space,
   Spin,
+  Switch,
   Tag,
   Tree,
   Typography,
@@ -31,7 +32,10 @@ import {
   formatNumber,
   nodeAccent,
   nodeTypeLabel,
+  outcomeColor,
+  outcomeLabel,
 } from "@/lib/format";
+import { maskSensitive } from "@/lib/redact";
 
 const { Text } = Typography;
 
@@ -127,6 +131,7 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [masked, setMasked] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -207,6 +212,9 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
 
   if (!detail) return null;
 
+  const displayText = (text: string | null | undefined): string =>
+    masked ? maskSensitive(text ?? "") : text ?? "";
+
   const summaryItems: DescriptionsProps["items"] = [
     {
       key: "info_type",
@@ -227,15 +235,82 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
       ),
     },
     {
+      key: "outcome",
+      label: "执行结果",
+      children: (
+        <Space size={8} wrap>
+          <Tag
+            color={outcomeColor(detail.outcome)}
+            bordered={false}
+            style={{ marginInlineEnd: 0 }}
+          >
+            {outcomeLabel(detail.outcome)}
+          </Tag>
+          <Text className="mono-text" style={{ fontSize: 12 }}>
+            耗时 {formatDuration(detail.duration_ms)}
+          </Text>
+          {detail.retry_count > 0 && (
+            <Tag color="warning" bordered={false} style={{ marginInlineEnd: 0 }}>
+              重试 {detail.retry_count} 次
+            </Tag>
+          )}
+        </Space>
+      ),
+    },
+    {
+      key: "usage",
+      label: "Token",
+      children: (
+        <Space size={12} wrap>
+          <span className="mono-text" style={{ fontSize: 12 }}>
+            总计 {formatNumber(detail.total_tokens)}
+          </span>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            输入 {formatNumber(detail.input_tokens)} / 输出{" "}
+            {formatNumber(detail.output_tokens)}
+          </Text>
+        </Space>
+      ),
+    },
+    {
+      key: "models",
+      label: "模型",
+      children: <span style={{ fontSize: 13 }}>{detail.models.join("、") || "—"}</span>,
+    },
+    {
+      key: "tools",
+      label: "工具",
+      children: <span style={{ fontSize: 13 }}>{detail.tools.join("、") || "—"}</span>,
+    },
+    ...(detail.error_summary
+      ? [
+          {
+            key: "error",
+            label: "失败原因",
+            children: (
+              <Text type="danger" style={{ fontSize: 12 }}>
+                {displayText(detail.error_summary)}
+              </Text>
+            ),
+          },
+        ]
+      : []),
+    {
       key: "query",
       label: "问题",
-      children: <span style={{ whiteSpace: "pre-wrap" }}>{detail.query || "—"}</span>,
+      children: (
+        <span style={{ whiteSpace: "pre-wrap" }}>
+          {detail.query ? displayText(detail.query) : "—"}
+        </span>
+      ),
     },
     {
       key: "answer",
       label: "回答",
       children: (
-        <span className="summary-answer">{detail.answer || "—"}</span>
+        <span className="summary-answer">
+          {detail.answer ? displayText(detail.answer) : "—"}
+        </span>
       ),
     },
   ];
@@ -243,6 +318,21 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
   return (
     <>
       <div className="trace-drawer-scroll">
+        <Flex align="center" justify="space-between" style={{ marginBottom: 4 }}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            已对手机号、邮箱、证件号、Token 等敏感信息脱敏
+          </Text>
+          <Space size={6}>
+            <Text style={{ fontSize: 12 }}>脱敏显示</Text>
+            <Switch
+              size="small"
+              checked={masked}
+              onChange={setMasked}
+              aria-label="脱敏显示"
+            />
+          </Space>
+        </Flex>
+
         <Card
           size="small"
           className="summary-card"
@@ -318,6 +408,7 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
       {selectedSpan && (
         <SpanDetailFloat
           span={selectedSpan}
+          masked={masked}
           onClose={() => setSelectedId(null)}
         />
       )}
@@ -326,6 +417,27 @@ function TraceDrawerContent({ traceId }: { traceId: string }) {
 }
 
 function SpanNodeTitle({ span }: { span: TraceSpan }) {
+  const attributes = span.attributes ?? {};
+  const model =
+    typeof attributes["llm.model"] === "string"
+      ? (attributes["llm.model"] as string)
+      : "";
+  const tool =
+    typeof attributes["tool.name"] === "string"
+      ? (attributes["tool.name"] as string)
+      : "";
+  const detail = span.name === "llm.call" ? model : span.name === "tool.call" ? tool : "";
+  const isError = span.status_code === "ERROR";
+  const retryCount =
+    typeof attributes["llm.retry_count"] === "number"
+      ? (attributes["llm.retry_count"] as number)
+      : 0;
+  const isToolRetry = attributes["tool.is_retry"] === true;
+  const toolAttempt =
+    typeof attributes["tool.attempt"] === "number"
+      ? (attributes["tool.attempt"] as number)
+      : 2;
+
   return (
     <div className="span-node">
       <div className="span-node-main">
@@ -333,7 +445,25 @@ function SpanNodeTitle({ span }: { span: TraceSpan }) {
           className="span-node-dot"
           style={{ backgroundColor: nodeAccent(span.name) }}
         />
-        <span className="span-node-label">{nodeTypeLabel(span.name)}</span>
+        <span className="span-node-label">
+          {nodeTypeLabel(span.name)}
+          {detail ? ` · ${detail}` : ""}
+        </span>
+        {isError && (
+          <Tag color="error" bordered={false} style={{ marginInlineEnd: 0 }}>
+            失败
+          </Tag>
+        )}
+        {retryCount > 0 && (
+          <Tag color="warning" bordered={false} style={{ marginInlineEnd: 0 }}>
+            重试 {retryCount}
+          </Tag>
+        )}
+        {isToolRetry && (
+          <Tag color="warning" bordered={false} style={{ marginInlineEnd: 0 }}>
+            重试第 {toolAttempt} 次
+          </Tag>
+        )}
       </div>
       <div className="span-node-meta">
         <span>{formatDuration(span.duration_ms)}</span>
@@ -353,14 +483,36 @@ function formatRawOutput(raw: string): string {
 
 function SpanDetailFloat({
   span,
+  masked,
   onClose,
 }: {
   span: TraceSpan;
+  masked: boolean;
   onClose: () => void;
 }) {
   const attributes = span.attributes ?? {};
   const hasAttributes = Object.keys(attributes).length > 0;
   const isError = span.status_code === "ERROR";
+  const displayText = (text: string): string =>
+    masked ? maskSensitive(text) : text;
+  const errorMessage =
+    (typeof attributes["error.message"] === "string"
+      ? attributes["error.message"]
+      : "") ||
+    span.status_message ||
+    (typeof attributes["error.type"] === "string" ? attributes["error.type"] : "");
+  const llmRetryCount =
+    typeof attributes["llm.retry_count"] === "number"
+      ? (attributes["llm.retry_count"] as number)
+      : 0;
+  const llmRetryReasons =
+    typeof attributes["llm.retry_reasons"] === "string"
+      ? attributes["llm.retry_reasons"]
+      : "";
+  const toolRetryReason =
+    typeof attributes["tool.retry_reason"] === "string"
+      ? attributes["tool.retry_reason"]
+      : "";
 
   const items: DescriptionsProps["items"] = [
     { key: "type", label: "节点类型", children: nodeTypeLabel(span.name) },
@@ -445,6 +597,44 @@ function SpanDetailFloat({
       </div>
 
       <div className="span-detail-float-body">
+        {isError && (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="调用失败"
+            description={
+              errorMessage ? displayText(errorMessage) : "未记录失败原因"
+            }
+          />
+        )}
+        {llmRetryCount > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={`模型调用重试 ${llmRetryCount} 次`}
+            description={
+              llmRetryReasons
+                ? `重试原因：${displayText(llmRetryReasons)}`
+                : "未记录重试原因"
+            }
+          />
+        )}
+        {toolRetryReason && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="重复工具调用"
+            description={
+              toolRetryReason === "previous_call_failed"
+                ? "上次调用失败后重试"
+                : "参数相同的重复调用"
+            }
+          />
+        )}
+
         <Descriptions column={1} size="small" colon={false} items={items} />
 
         <div className="token-panel">
@@ -469,7 +659,7 @@ function SpanDetailFloat({
             <Text style={{ fontSize: 12, fontWeight: 500 }}>输入</Text>
           </Flex>
           {span.input ? (
-            <pre className="attributes-pre">{span.input}</pre>
+            <pre className="attributes-pre">{displayText(span.input)}</pre>
           ) : (
             <Text type="secondary" style={{ fontSize: 12 }}>
               无输入内容
@@ -482,7 +672,7 @@ function SpanDetailFloat({
             <Text style={{ fontSize: 12, fontWeight: 500 }}>输出</Text>
           </Flex>
           {span.output ? (
-            <pre className="attributes-pre">{span.output}</pre>
+            <pre className="attributes-pre">{displayText(span.output)}</pre>
           ) : (
             <Text type="secondary" style={{ fontSize: 12 }}>
               无输出内容
@@ -496,7 +686,7 @@ function SpanDetailFloat({
           </Flex>
           {span.raw_output ? (
             <pre className="attributes-pre">
-              {formatRawOutput(span.raw_output)}
+              {displayText(formatRawOutput(span.raw_output))}
             </pre>
           ) : (
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -511,7 +701,7 @@ function SpanDetailFloat({
           </Flex>
           {hasAttributes ? (
             <pre className="attributes-pre">
-              {JSON.stringify(attributes, null, 2)}
+              {displayText(JSON.stringify(attributes, null, 2))}
             </pre>
           ) : (
             <Text type="secondary" style={{ fontSize: 12 }}>

@@ -294,7 +294,7 @@ function OptionCard({ label, description, active, disabled, onSelect }: OptionCa
       onClick={onSelect}
       aria-pressed={active}
       className={cn(
-        "h-auto w-full items-start justify-start gap-3 rounded-[12px] px-3.5 py-2.5 text-left whitespace-normal",
+        "h-auto w-full items-start justify-start gap-3 rounded-[16px] px-4 py-3 text-left whitespace-normal",
         active && "border-action bg-action-soft hover:bg-action-soft",
       )}
     >
@@ -334,7 +334,7 @@ function MemoryList({ enabled }: { enabled: boolean }) {
   const memories = memoriesQuery.data ?? [];
 
   return (
-    <div className="mt-4 rounded-[12px] border border-hairline">
+    <div className="mt-4 overflow-hidden rounded-[16px] border border-hairline">
       <div className="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
         <span className="text-[12px] text-ink-muted">
           {memoriesQuery.isLoading ? "加载中…" : `已记住 ${memories.length} 条`}

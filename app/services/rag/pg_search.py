@@ -16,9 +16,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from opentelemetry.trace import Status, StatusCode
-
-from app.core.telemetry import get_tracer
+from app.core.telemetry import get_tracer, record_span_error
 from app.services.rag.bm25_store import load_index
 from app.services.rag.embedder import Embedder
 from app.services.rag.pg_store import DEFAULT_COLLECTION, PgCollection
@@ -104,8 +102,7 @@ def hybrid_search_pg(
             try:
                 fused = rerank_hits(text, fused, limit=rerank_candidates)
             except Exception as exc:
-                span.record_exception(exc)
-                span.set_status(Status(StatusCode.ERROR))
+                record_span_error(span, exc)
                 raise
             span.set_attribute("retrieval.rerank.returned", len(fused))
     result = fused[:top_k]

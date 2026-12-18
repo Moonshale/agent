@@ -20,7 +20,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from opentelemetry import metrics, trace
-from opentelemetry.context import attach, detach
+from opentelemetry.context import Context, attach, detach
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -32,7 +32,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
-from opentelemetry.trace import Span, Tracer
+from opentelemetry.trace import Span, Status, StatusCode, Tracer
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -49,6 +49,9 @@ SPAN_OUTPUT_ATTR = "span.output"
 SPAN_RAW_OUTPUT_ATTR = "span.raw_output"
 # 节点输入/输出正文的上限，避免 span 体积过大
 SPAN_IO_MAX_CHARS = 4000
+SPAN_ERROR_TYPE_ATTR = "error.type"
+SPAN_ERROR_MESSAGE_ATTR = "error.message"
+ERROR_MESSAGE_MAX_CHARS = 1000
 
 
 def _build_span_exporter(settings: Settings) -> Any:
@@ -195,6 +198,22 @@ def set_span_io(
         span.set_attribute(SPAN_RAW_OUTPUT_ATTR, _truncate_text(raw_output_text))
 
 
+def record_span_error(span: Span, exc: BaseException) -> None:
+    """把异常根因写入 span：错误状态带描述 + error.type/error.message 属性。
+
+    OTel 的 ``record_exception`` 只写 span event，而 trace 库只持久化属性和
+    status，因此这里额外把类型与消息落到属性里，管理台才能看到失败原因。
+    """
+    error_type = type(exc).__name__
+    message = f"{error_type}: {exc}"
+    if len(message) > ERROR_MESSAGE_MAX_CHARS:
+        message = f"{message[:ERROR_MESSAGE_MAX_CHARS]}…"
+    span.record_exception(exc)
+    span.set_attribute(SPAN_ERROR_TYPE_ATTR, error_type)
+    span.set_attribute(SPAN_ERROR_MESSAGE_ATTR, message)
+    span.set_status(Status(StatusCode.ERROR, message))
+
+
 def annotate_current_span(attributes: Mapping[str, Any]) -> None:
     """给当前 span 补业务属性；没有活动 span 或未开启埋点时自动跳过。"""
     span: Span = trace.get_current_span()
@@ -210,6 +229,13 @@ def inject_trace_context() -> dict[str, str]:
     carrier: dict[str, str] = {}
     inject(carrier)
     return carrier
+
+
+def trace_context_from_carrier(carrier: Mapping[str, str] | None) -> Context | None:
+    """把 W3C carrier 还原成 Context，供 ``Tracer.start_span(context=...)`` 指定父 span。"""
+    if not carrier:
+        return None
+    return extract(dict(carrier))
 
 
 @contextmanager

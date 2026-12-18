@@ -1,13 +1,17 @@
 import {
   API_BASE,
   getToken,
+  type ChatRequestBody,
   type Source,
   type StreamHandlers,
   type ToolCall,
 } from "./api";
 import { friendlyErrorMessage, NETWORK_ERROR_MESSAGE } from "./errors";
 
-const WS_BASE = API_BASE.replace(/^http/, "ws");
+// Next rewrites 不代理 WebSocket：同源模式下直连后端（可用 NEXT_PUBLIC_WS_BASE 覆盖）
+const WS_BASE =
+  process.env.NEXT_PUBLIC_WS_BASE ??
+  (API_BASE ? API_BASE.replace(/^http/, "ws") : "ws://127.0.0.1:8000");
 
 export interface WsStream {
   /** 主动断开连接（相当于 POST 方案的 AbortController）。 */
@@ -23,7 +27,7 @@ export interface WsStream {
  * 与 SSE 两个方案共用同一套回调，差别只在传输层。
  */
 export function streamChatWs(
-  body: { message: string; conversation_id: number | null },
+  body: ChatRequestBody,
   handlers: StreamHandlers,
 ): WsStream {
   // 浏览器 WebSocket 不能自定义请求头，令牌走查询参数

@@ -35,7 +35,7 @@ function ChatWorkspace() {
 
   return (
     <ChatProvider value={chat}>
-      <div className="flex h-screen overflow-hidden">
+      <div className="flex h-screen gap-3 overflow-hidden bg-parchment p-3 pl-0">
         <Sidebar />
         <ChatPanel />
         <SettingsDialog />

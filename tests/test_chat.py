@@ -202,6 +202,59 @@ def test_interrupt_does_not_record_trace_or_log(monkeypatch, caplog) -> None:
     assert "chat turn interrupted" not in caplog.text
 
 
+def test_iter_events_records_request_io(monkeypatch) -> None:
+    """请求节点（chat.turn 与 HTTP 根 span）要记录入参和最终输出。"""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    from app.core.telemetry import SPAN_INPUT_ATTR, SPAN_OUTPUT_ATTR
+    from app.services import chat_stream
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("chat-stream-io-test")
+    monkeypatch.setattr(chat_stream, "tracer", tracer)
+    monkeypatch.setattr(chat_stream, "_record_turn_trace", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "_save_assistant", lambda *a, **k: None)
+    monkeypatch.setattr(chat_stream, "schedule_extraction", lambda *a, **k: None)
+    monkeypatch.setattr(
+        chat_stream,
+        "stream_answer",
+        lambda *a, **k: iter([("收到", [])]),
+    )
+
+    request_span = tracer.start_span("POST /api/v1/chat/stream")
+    events = list(
+        chat_stream.iter_events(
+            conversation_id=7,
+            title="测试",
+            message="只回复两个字：收到",
+            history=[],
+            top_k=3,
+            category="law",
+            user_id="u1",
+            request_span=request_span,
+        )
+    )
+    request_span.end()
+    spans = {span.name: span for span in exporter.get_finished_spans()}
+    provider.shutdown()
+
+    assert [name for name, _ in events][-1] == "done"
+    turn_attrs = dict(spans["chat.turn"].attributes or {})
+    request_attrs = dict(spans["POST /api/v1/chat/stream"].attributes or {})
+    for attrs in (turn_attrs, request_attrs):
+        assert "只回复两个字：收到" in attrs[SPAN_INPUT_ATTR]
+        assert "conversation_id=7" in attrs[SPAN_INPUT_ATTR]
+        assert "top_k=3" in attrs[SPAN_INPUT_ATTR]
+        assert "category=law" in attrs[SPAN_INPUT_ATTR]
+        assert attrs[SPAN_OUTPUT_ATTR] == "收到"
+
+
 def test_resume_records_single_final_trace(monkeypatch) -> None:
     """确认后 resume 只落最后一条 done 记录，并沿用首轮的起始时间与分类。"""
     from app.services import chat_stream
@@ -220,7 +273,7 @@ def test_resume_records_single_final_trace(monkeypatch) -> None:
     monkeypatch.setattr(chat_stream, "_save_assistant", lambda *a, **k: None)
     monkeypatch.setattr(chat_stream, "schedule_extraction", lambda *a, **k: None)
 
-    def fake_resume_answer(*, thread_id, approved, on_interrupt=None):
+    def fake_resume_answer(*, thread_id, approved, on_interrupt=None, **kwargs):
         yield "最终答案", []
 
     monkeypatch.setattr(chat_stream, "resume_answer", fake_resume_answer)

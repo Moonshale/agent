@@ -23,7 +23,6 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from opentelemetry.metrics import Observation
-from opentelemetry.trace import Status, StatusCode
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,6 +32,7 @@ from app.core.telemetry import (
     get_meter,
     get_tracer,
     inject_trace_context,
+    record_span_error,
     set_span_io,
     use_trace_context,
 )
@@ -183,12 +183,12 @@ def memory_prompt_block(memories: list[UserMemory]) -> dict[str, str] | None:
 
 def inject_long_term_memory(
     db: Session,
-    history: list[dict[str, str]],
+    history: list[dict[str, Any]],
     query: str,
     *,
     user_id: str = DEFAULT_USER_ID,
     config: AppSettings | None = None,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """在历史消息最前面插入长期记忆（位于 Agent 系统提示之后、本轮问题之前）。"""
     config = config or get_app_settings(db, user_id)
     if not config.long_term_memory_enabled:
@@ -208,7 +208,7 @@ def inject_long_term_memory(
     block = memory_prompt_block(memories)
     if block is None:
         return history
-    return [block, *history]
+    return [{**block}, *history]
 
 
 def _parse_items(raw: str) -> list[dict[str, Any]]:
@@ -357,8 +357,7 @@ def _extract_worker(
                 )
         except Exception as exc:
             # 后台任务不该把异常抛回请求线程；失败就这轮不记
-            span.record_exception(exc)
-            span.set_status(Status(StatusCode.ERROR))
+            record_span_error(span, exc)
             span.set_attribute("memory.outcome", "error")
             span.set_attribute("memory.error_type", type(exc).__name__)
             set_span_io(span, output_text=f"抽取失败：{type(exc).__name__}: {exc}")

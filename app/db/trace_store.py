@@ -186,6 +186,50 @@ def _record_item(row: Any) -> dict[str, Any]:
     }
 
 
+def _pick_error_summary(spans: list[dict[str, Any]]) -> str | None:
+    """优先取最靠近根因的 ERROR span 描述（llm/tool 先于外层 chat.turn）。"""
+    errors = [span for span in spans if span.get("status_code") == "ERROR"]
+    if not errors:
+        return None
+    priority = {"llm.call": 0, "tool.call": 0, "memory.extract": 1, "chat.turn": 3}
+    errors.sort(key=lambda span: priority.get(span.get("name") or "", 2))
+    for span in errors:
+        attrs = span.get("attributes") or {}
+        message = attrs.get("error.message") or span.get("status_message")
+        if message:
+            return str(message)
+    return "调用失败（未记录原因）"
+
+
+def _aggregate_spans(spans: list[dict[str, Any]]) -> dict[str, Any]:
+    """从 span 聚合整轮 trace：token、模型、工具、重试次数与失败摘要。"""
+    models: list[str] = []
+    tools: list[str] = []
+    retry_count = 0
+    for span in spans:
+        attrs = span.get("attributes") or {}
+        model = attrs.get("llm.model")
+        if isinstance(model, str) and model and model not in models:
+            models.append(model)
+        tool = attrs.get("tool.name")
+        if isinstance(tool, str) and tool and tool not in tools:
+            tools.append(tool)
+        retry_count += _as_int(attrs.get("llm.retry_count"))
+        if attrs.get("tool.is_retry") is True:
+            retry_count += 1
+    input_tokens = sum(_as_int(span.get("input_tokens")) for span in spans)
+    output_tokens = sum(_as_int(span.get("output_tokens")) for span in spans)
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "models": models,
+        "tools": tools,
+        "retry_count": retry_count,
+        "error_summary": _pick_error_summary(spans),
+    }
+
+
 def list_traces(
     *, page: int = 1, page_size: int = 20, keyword: str | None = None
 ) -> dict[str, Any]:
@@ -212,8 +256,27 @@ def list_traces(
     with engine.connect() as conn:
         total = conn.execute(count_stmt).scalar() or 0
         rows = conn.execute(stmt).mappings().all()
+        trace_ids = [row["trace_id"] for row in rows]
+        spans_by_trace: dict[str, list[dict[str, Any]]] = {tid: [] for tid in trace_ids}
+        if trace_ids:
+            span_rows = (
+                conn.execute(
+                    select(trace_spans).where(trace_spans.c.trace_id.in_(trace_ids))
+                )
+                .mappings()
+                .all()
+            )
+            for span_row in span_rows:
+                spans_by_trace[span_row["trace_id"]].append(_span_item(span_row))
+    items = []
+    for row in rows:
+        item = _record_item(row)
+        item.update(_aggregate_spans(spans_by_trace.get(item["trace_id"], [])))
+        if item.get("outcome") == "error" and not item.get("error_summary"):
+            item["error_summary"] = "生成失败（未记录错误详情）"
+        items.append(item)
     return {
-        "items": [_record_item(row) for row in rows],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -317,7 +380,11 @@ def get_trace_detail(trace_id: str) -> dict[str, Any] | None:
             .all()
         )
     detail = _record_item(record)
-    detail["spans"] = _visible_spans([_span_item(row) for row in rows])
+    spans = _visible_spans([_span_item(row) for row in rows])
+    detail.update(_aggregate_spans(spans))
+    if detail.get("outcome") == "error" and not detail.get("error_summary"):
+        detail["error_summary"] = "生成失败（未记录错误详情）"
+    detail["spans"] = spans
     return detail
 
 

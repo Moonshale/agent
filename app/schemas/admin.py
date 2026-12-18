@@ -34,6 +34,14 @@ class TraceListItemOut(BaseModel):
     user_id: str | None = None
     outcome: str | None = None
     duration_ms: float | None = None
+    # 从 span 聚合出的整轮摘要：token、模型、工具、重试与失败根因
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    models: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    retry_count: int = 0
+    error_summary: str | None = None
 
 
 class TraceListOut(BaseModel):
